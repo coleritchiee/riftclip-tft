@@ -165,6 +165,13 @@ pub struct AppSettings {
     /// In Teamfight Tactics, mark roll-downs (bursts of D presses) and XP
     /// buys (F pressed more than once in a row) on the timeline.
     pub tft_key_marks: bool,
+    /// The player's Riot API key (developer.riotgames.com), for TFT match
+    /// history. Empty: no history.
+    pub riot_api_key: String,
+    /// The player's Riot ID, "Name#TAG".
+    pub riot_id: String,
+    /// The player's server (platform), e.g. "NA1", "EUW1", "KR".
+    pub riot_platform: String,
 }
 
 impl Default for AppSettings {
@@ -188,6 +195,9 @@ impl Default for AppSettings {
             overlay: OverlaySettings::default(),
             replay: ReplaySettings::default(),
             tft_key_marks: true,
+            riot_api_key: String::new(),
+            riot_id: String::new(),
+            riot_platform: "NA1".into(),
         }
     }
 }

@@ -22,7 +22,7 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use engine::hotkey::{self, KeySpec};
 
 /// The in-game overlay (ranks and gold) runs as a separate program. It needs
@@ -289,6 +289,31 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                 }
             }
             Update::PostStarted { duration } => {
+                if tft_match {
+                    // Riot's API has the result shortly after the game; keep it for
+                    // the TFT history (from Riot's API, not the game).
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        for _ in 0..8 {
+                            std::thread::sleep(std::time::Duration::from_secs(20));
+                            let state = app.state::<AppState>();
+                            match commands::sync_tft_history(&state) {
+                                Ok(n) if n > 0 => {
+                                    log(&state.base_dir, &format!("TFT history: {n} new game(s) from Riot's API"));
+                                    let _ = app.emit("tft-history", n);
+                                    break;
+                                }
+                                Ok(_) => {}
+                                Err(e) => {
+                                    log(&state.base_dir, &format!("TFT history: {e}"));
+                                    if e.contains("Settings") {
+                                        break; // no key or Riot ID: nothing to wait for
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
                 finishing += 1;
                 set_status("Finishing recording …");
                 log(&base_dir, &format!("match over after {}, finishing files", clock(duration)));
@@ -516,6 +541,9 @@ fn main() {
             commands::tft_save_edits,
             commands::tft_get_tags,
             commands::tft_save_tags,
+            commands::tft_history,
+            commands::tft_history_sync,
+            commands::tft_lookup,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

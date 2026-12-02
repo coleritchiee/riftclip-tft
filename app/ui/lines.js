@@ -23,6 +23,8 @@ const lines = {
   draft: null,       // { kind: "packages"|"feeders", name, units: [], replaces: id|null } while adding or editing
   draftQuery: "",
   tags: { comps: [], units: [], all_comp_units: false, saves: [] }, // tft_get_tags
+  history: null,     // tft_history: { games, stats, recordings }
+  historyBusy: false,
 };
 if (!Array.isArray(lines.inv.conditions)) lines.inv.conditions = [];
 
@@ -818,6 +820,95 @@ function tagsView() {
       unitGrid(singles, (api) => { t.units = singles.has(api) ? t.units.filter((u) => u !== api) : [...t.units, api]; saveTags(); })));
 }
 
+// ---------------------------------------------------------------- history
+
+if (tauri.event) tauri.event.listen("tft-history", () => { if (lines.history) loadHistory(false); }).catch(() => {});
+
+async function loadHistory(sync) {
+  lines.historyBusy = true;
+  renderLines();
+  try {
+    lines.history = await invoke(sync ? "tft_history_sync" : "tft_history");
+  } catch (e) {
+    fail(e);
+    if (!lines.history) lines.history = await invoke("tft_history").catch(() => null);
+  }
+  lines.historyBusy = false;
+  renderLines();
+}
+
+function placeBadge(p) {
+  return h("span", { class: "tft-place p" + p }, p ? `#${p}` : "–");
+}
+
+function pct(x) { return `${Math.round(x * 100)}%`; }
+
+function gameUnit(u) {
+  const api = u.api || "";
+  return h("span", { class: "gu" },
+    h("span", { class: "stars s" + u.stars }, "★".repeat(Math.max(1, Math.min(u.stars, 4)))),
+    api ? unitIco(api) : h("span", { class: "tft-unit cost0", title: u.id }, h("span", { class: "unk" }, u.id.replace(/^TFT\d*_|^DA_/, "").slice(0, 3))),
+    u.items.length ? h("span", { class: "gi" }, u.items.map((i) => itemIco(i, "xs"))) : null);
+}
+
+function ago(unix) {
+  const d = Math.max(0, Date.now() / 1000 - unix);
+  if (d < 3600) return `${Math.round(d / 60)} min ago`;
+  if (d < 86400) return `${Math.round(d / 3600)} h ago`;
+  return new Date(unix * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+/** Look up another player's recent games by Riot ID (not kept). */
+function lookupBox() {
+  const id = h("input", { type: "text", placeholder: "Look up a player: Name#TAG", value: lines.lookupId || "", oninput: (e) => { lines.lookupId = e.target.value; },
+    onkeydown: (e) => { if (e.key === "Enter") go(); } });
+  const go = async () => {
+    if (!lines.lookupId || !lines.lookupId.includes("#")) { toast("A Riot ID looks like Name#TAG.", true); return; }
+    lines.historyBusy = true; renderLines();
+    try {
+      lines.lookup = { who: lines.lookupId, view: await invoke("tft_lookup", { riotId: lines.lookupId, platform: "" }) };
+    } catch (e) { fail(e); }
+    lines.historyBusy = false; renderLines();
+  };
+  return h("div", { class: "tft-entries-bar" }, h("div", { class: "tft-search", style: "width:360px" }, icon("search"), id),
+    h("button", { disabled: lines.historyBusy, onclick: go }, "Look up"),
+    lines.lookup ? h("button", { class: "ghost", onclick: () => { lines.lookup = null; renderLines(); } }, `Back to my games (showing ${lines.lookup.who})`) : null);
+}
+
+function historyView() {
+  const hist = lines.lookup ? lines.lookup.view : lines.history;
+  if (!hist) { if (!lines.historyBusy) loadHistory(false); return h("p", { class: "dim" }, "Loading…"); }
+  const st = hist.stats, o = st.overall;
+  const tile = (label, value, cls) => h("div", { class: "tft-tile-stat" }, h("span", { class: "v num " + (cls || "") }, value), h("span", { class: "dim" }, label));
+  const sync = h("button", { class: "primary", disabled: lines.historyBusy, onclick: () => loadHistory(true) }, lines.historyBusy ? "Syncing…" : "Sync from Riot");
+  return h("div", { class: "tft-entries" },
+    h("p", { class: "dim" }, "Your TFT games from Riot's TFT match API (with your API key, Riot ID and server from Settings > Teamfight Tactics), each matched to the tftflow comp it was closest to. New games are added on their own a minute or two after each game."),
+    lookupBox(),
+    h("div", { class: "tft-entries-bar" }, h("div", { class: "tft-stats" },
+      tile("games", o.games), tile("average place", o.games ? o.avg_placement.toFixed(2) : "–"), tile("top 4", o.games ? pct(o.top4) : "–", o.top4 >= 0.5 ? "up" : ""), tile("wins", o.wins)), sync),
+    !hist.games.length ? h("div", { class: "card" }, h("p", { class: "dim" }, "No games yet. Set your Riot API key and Riot ID in Settings, then press Sync from Riot.")) : null,
+    st.by_comp.length ? h("div", { class: "card tft-sec" }, h("h3", {}, "By comp"),
+      h("table", { class: "tft-table" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Comp"), h("th", {}, "Games"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Wins"))),
+        h("tbody", {}, st.by_comp.map(([id, sm]) => h("tr", {},
+          h("td", {}, id !== null && comp(id) ? compChip(id) : h("span", { class: "dim" }, "Other boards")),
+          h("td", { class: "num" }, sm.games), h("td", { class: "num" }, sm.avg_placement.toFixed(2)),
+          h("td", { class: "num " + (sm.top4 >= 0.5 ? "up" : "down") }, pct(sm.top4)), h("td", { class: "num" }, sm.wins)))))) : null,
+    hist.games.length ? h("div", { class: "card tft-sec" }, h("h3", {}, "Games"),
+      hist.games.slice(0, 60).map((g) => {
+        const cid = st.comp_of[g.id];
+        const rec = hist.recordings[g.id];
+        return h("div", { class: "tft-game" },
+          placeBadge(g.placement),
+          h("div", { class: "meta" },
+            h("b", {}, cid !== undefined && comp(cid) ? comp(cid).name : "Other board"),
+            h("span", { class: "dim small" }, [ago(g.started_at), `level ${g.level}`, g.length ? clock(g.length) : "", g.damage ? `${g.damage} dmg` : ""].filter(Boolean).join(" · ")),
+            h("span", { class: "augs" }, g.augments.map((a) => (lines.data.augments[a] ? augIco(a, "sm") : h("span", { class: "dim small" }, a.replace(/^TFT\d*_Augment_|^DA_/, "")))))),
+          h("div", { class: "units" }, [...g.units].sort((a, b) => b.items.length - a.items.length || b.stars - a.stars).map(gameUnit)),
+          rec !== undefined ? h("button", { class: "ghost", onclick: () => { showTab("matches"); selectMatch(rec).catch(fail); } }, icon("play"), "Recording") : null);
+      })) : null);
+}
+
 // ---------------------------------------------------------------- page
 
 function renderLines() {
@@ -825,7 +916,7 @@ function renderLines() {
   if (!box) return;
   const d = lines.data;
   const updated = d ? new Date(d.fetched_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"]].map(([v, label]) =>
+  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"]].map(([v, label]) =>
     h("button", { class: lines.view === v ? "active" : "", onclick: () => setLinesView(v) }, label,
       d && lines.analysis && (v === "packages" || v === "feeders") ? h("span", { class: "dim" }, ` ${lines.analysis[v].length}`) : null,
       v === "tags" && d ? h("span", { class: "dim" }, ` ${Object.keys(taggedUnits()).length}`) : null)));
@@ -849,6 +940,7 @@ function renderLines() {
   let main;
   if (lines.view === "packages" || lines.view === "feeders") main = h("div", { class: "tft-full" }, entriesView(lines.view), credit);
   else if (lines.view === "tags") main = h("div", { class: "tft-full" }, tagsView(), credit);
+  else if (lines.view === "history") main = h("div", { class: "tft-full wide" }, historyView());
   else if (lines.detail !== null) main = h("div", { class: "tft-full wide" }, compDetail(lines.detail), credit);
   else main = h("div", { class: "tft-layout" }, havePanel(), h("div", {}, linesList(), credit));
   box.replaceChildren(head, main);

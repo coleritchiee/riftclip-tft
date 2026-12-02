@@ -5,6 +5,7 @@
 //! Everything outside the `client` feature is pure and platform-neutral so it
 //! can be unit tested anywhere.
 
+pub mod history;
 pub mod model;
 pub mod packages;
 pub mod rank;
@@ -13,6 +14,8 @@ pub mod tftflow;
 
 #[cfg(feature = "client")]
 pub mod fetch;
+#[cfg(feature = "client")]
+pub mod riot;
 
 pub use model::{
     Augment, BoardSlot, Build, Carry, Comp, ComponentRow, Condition, ConditionEntry, ConditionGroup,

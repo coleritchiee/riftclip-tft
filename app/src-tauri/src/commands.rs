@@ -831,3 +831,91 @@ pub fn tft_save_tags(state: State<AppState>, tags: tft::shop::ShopTags) -> Resul
     let tmp = file.with_extension("part");
     std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| format!("could not save {}: {e}", file.display()))
 }
+
+// ---------------------------------------------------------------- TFT history
+
+fn tft_history_file(state: &AppState) -> std::path::PathBuf {
+    tft_dir(state).join("history.json")
+}
+
+fn read_tft_history(state: &AppState) -> Vec<tft::history::TftGame> {
+    std::fs::read_to_string(tft_history_file(state)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Kept TFT games with stats, and the recorded match of each game where there is one.
+#[derive(Serialize)]
+pub struct TftHistory {
+    games: Vec<tft::history::TftGame>,
+    stats: tft::history::Stats,
+    /// Game id -> recorded match id.
+    recordings: std::collections::BTreeMap<String, i64>,
+}
+
+fn tft_history_view(state: &AppState) -> TftHistory {
+    let mut games = read_tft_history(state);
+    let data = state.tft.lock().unwrap().clone().unwrap_or_default();
+    for g in &mut games {
+        tft::history::resolve(g, &data);
+    }
+    let stats = tft::history::stats(&games, &data);
+    // A recorded TFT match that started within a few minutes of the game.
+    let matches: Vec<MatchRow> = lib(state).and_then(|l| l.list_matches().map_err(|e| e.to_string())).map(|m| m.into_iter().map(|m| m.row).filter(|m| m.game_mode == engine::TFT_MODE).collect()).unwrap_or_default();
+    let recordings = games
+        .iter()
+        .filter_map(|g| matches.iter().filter(|m| (m.started_at - g.started_at).abs() < 600).min_by_key(|m| (m.started_at - g.started_at).abs()).map(|m| (g.id.clone(), m.id)))
+        .collect();
+    TftHistory { games, stats, recordings }
+}
+
+/// Read the player's recent TFT games from Riot's TFT match API (with their
+/// API key, Riot ID and server from Settings) and keep the new ones.
+/// Returns how many were new.
+pub fn sync_tft_history(state: &AppState) -> Result<usize, String> {
+    let settings = crate::current_settings(state);
+    if settings.riot_api_key.trim().is_empty() || settings.riot_id.trim().is_empty() {
+        return Err("Set your Riot API key and Riot ID in Settings > Teamfight Tactics first.".into());
+    }
+    let api = tft::riot::RiotApi::new(&settings.riot_api_key)?;
+    let puuid = api.puuid_for(&settings.riot_id, &settings.riot_platform)?;
+    let mut kept = read_tft_history(state);
+    let known: Vec<String> = kept.iter().map(|g| g.id.clone()).collect();
+    let new = api.games(&puuid, &settings.riot_platform, 30, &known)?;
+    let added = tft::history::merge(&mut kept, new);
+    if added > 0 {
+        std::fs::create_dir_all(tft_dir(state)).map_err(|e| e.to_string())?;
+        let file = tft_history_file(state);
+        let tmp = file.with_extension("part");
+        let text = serde_json::to_string(&kept).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| e.to_string())?;
+    }
+    Ok(added)
+}
+
+/// Another player's recent games (not kept), by Riot ID, on a server.
+#[tauri::command(async)]
+pub fn tft_lookup(state: State<AppState>, riot_id: String, platform: String) -> Result<TftHistory, String> {
+    let settings = crate::current_settings(&state);
+    let api = tft::riot::RiotApi::new(&settings.riot_api_key).map_err(|_| "Set your Riot API key in Settings > Teamfight Tactics first.".to_string())?;
+    let platform = if platform.trim().is_empty() { settings.riot_platform.clone() } else { platform };
+    let puuid = api.puuid_for(&riot_id, &platform)?;
+    let mut games = api.games(&puuid, &platform, 20, &[])?;
+    let data = state.tft.lock().unwrap().clone().unwrap_or_default();
+    for g in &mut games {
+        tft::history::resolve(g, &data);
+    }
+    games.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    let stats = tft::history::stats(&games, &data);
+    Ok(TftHistory { games, stats, recordings: Default::default() })
+}
+
+#[tauri::command(async)]
+pub fn tft_history(state: State<AppState>) -> TftHistory {
+    tft_history_view(&state)
+}
+
+/// Sync from Riot's API now, then return the history.
+#[tauri::command(async)]
+pub fn tft_history_sync(state: State<AppState>) -> Result<TftHistory, String> {
+    sync_tft_history(&state)?;
+    Ok(tft_history_view(&state))
+}

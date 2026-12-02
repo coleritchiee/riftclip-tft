@@ -1947,7 +1947,10 @@ function renderSettings(info) {
       field("Also keep at most (GB) of full recordings", "0 means no limit. The oldest go first.", num("s-gb", s.max_recordings_gb, 0, 100000))),
     card("Teamfight Tactics",
       field("Mark a fight", "During a TFT game. Riftclip records TFT without reading anything from the game, so fights are marked by hand.", h("input", { type: "text", id: "s-tft-fight", value: s.hotkeys.tft_fight })),
-      field("Mark roll-downs and XP buys", "From your own D and F presses (TFT's default reroll and buy-XP keys), watched without taking them: three or more rerolls in a row mark a roll-down, F more than once in a row marks an XP buy. Clicking the shop's buttons is not seen.", check("s-tft-keys", s.tft_key_marks))),
+      field("Mark roll-downs and XP buys", "From your own D and F presses (TFT's default reroll and buy-XP keys), watched without taking them: three or more rerolls in a row mark a roll-down, F more than once in a row marks an XP buy. Clicking the shop's buttons is not seen.", check("s-tft-keys", s.tft_key_marks)),
+      field("Riot API key", "From developer.riotgames.com, for your TFT match history and the Explorer (as tactics.tools does). A development key expires after 24 hours; a personal API key does not. Kept only in Riftclip's database on this computer.", h("input", { type: "password", id: "s-riot-key", value: s.riot_api_key || "", placeholder: "RGAPI-…", autocomplete: "off" })),
+      field("Your Riot ID", null, h("input", { type: "text", id: "s-riot-id", value: s.riot_id || "", placeholder: "Name#TAG" })),
+      field("Server", null, h("select", { id: "s-riot-platform" }, ["NA1", "EUW1", "EUN1", "KR", "JP1", "BR1", "LA1", "LA2", "OC1", "TR1", "RU", "ME1", "PH2", "SG2", "TH2", "TW2", "VN2"].map((p) => h("option", { value: p, selected: (s.riot_platform || "NA1") === p }, p))))),
     card("Hotkey and tools",
       field("Mark a moment while playing", "Adds a marker to the timeline. Examples: F9, Ctrl+F8, Alt+M.", h("input", { type: "text", id: "s-mark", value: s.hotkeys.mark })),
       field("ffmpeg location", info.ffmpeg_found ? "ffmpeg was found. Leave empty to find it automatically." : "ffmpeg was NOT found: recordings cannot be finalized or cut. Install it or enter the path to ffmpeg.exe.",
@@ -1975,6 +1978,9 @@ $("settings-form").addEventListener("submit", async (e) => {
   s.hotkeys.show_ranks = $("s-ov-ranks-key").value.trim() || "F7";
   s.hotkeys.tft_fight = $("s-tft-fight").value.trim() || "F6";
   s.tft_key_marks = $("s-tft-keys").checked;
+  s.riot_api_key = $("s-riot-key").value.trim();
+  s.riot_id = $("s-riot-id").value.trim();
+  s.riot_platform = $("s-riot-platform").value;
   s.overlay = { ...s.overlay, ranks_enabled: $("s-ov-ranks").checked, gold_enabled: $("s-ov-gold").checked, scale: n("s-ov-scale"),
     scoreboard: { x: n("s-sb-x") / 100, first_row: n("s-sb-first") / 100, row_step: n("s-sb-step") / 100, total_y: n("s-sb-total") / 100 } };
   s.replay = { ...s.replay, enabled: $("s-replay").checked, length_secs: n("s-replay-len"), corner: $("s-replay-corner").value, size_pct: n("s-replay-size") };
