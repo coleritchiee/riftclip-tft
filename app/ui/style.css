@@ -808,3 +808,17 @@ button.util { padding: 1px 6px; }
 .tft-sync-bar label.check input { width: auto; }
 .warn { color: #f0b429; }
 .small-seg { margin-bottom: 10px; width: fit-content; }
+.tft-scope { margin-bottom: 4px; flex-wrap: wrap; width: fit-content; }
+.tft-stats { display: flex; gap: 28px; flex-wrap: wrap; margin-bottom: 12px; }
+.tft-stat { display: flex; flex-direction: column; gap: 2px; }
+.tft-stat b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.tft-aug-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-bottom: 10px; }
+.tft-aug-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,.06)); }
+.tft-aug-row .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tft-aug-row img { width: 24px; height: 24px; border-radius: 4px; }
+.tft-units-row { display: inline-flex; gap: 3px; margin: 4px 6px 4px 0; vertical-align: middle; }
+.tft-levels { margin: 4px 0 0 44px; }
+@media (max-width: 900px) { .tft-aug-cols { grid-template-columns: 1fr; } }
+.tft-table td > .tft-units-row { display: flex; margin: 5px 0 3px; }
+.tft-vodgame { flex-wrap: wrap; }
+.tft-vodgame .tft-levels { flex-basis: 100%; margin: 0 0 0 52px; text-align: left; }

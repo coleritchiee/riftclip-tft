@@ -247,7 +247,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    fn of<'a>(games: impl Iterator<Item = &'a TftGame>) -> Summary {
+    pub fn of<'a>(games: impl Iterator<Item = &'a TftGame>) -> Summary {
         let places: Vec<u32> = games.filter(|g| g.placement > 0).map(|g| g.placement).collect();
         let n = places.len() as f64;
         if places.is_empty() {

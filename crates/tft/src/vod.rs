@@ -4,7 +4,7 @@
 //! the observations `streamers` turns into games. Only keyframes are decoded,
 //! so hours of video go quickly.
 
-use crate::streamers::{parse_stage, parse_traits, Observation};
+use crate::streamers::{active, parse_level, parse_panel, parse_stage, Observation};
 use crate::Dataset;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -22,12 +22,21 @@ pub type Rect = (f32, f32, f32, f32);
 pub struct VodLayout {
     pub stage: Rect,
     pub traits: Rect,
+    /// The player's level ("Lvl. 5", above the shop on the left), read when
+    /// the stage cannot be.
+    pub level: Rect,
 }
 
 impl Default for VodLayout {
     fn default() -> Self {
-        VodLayout { stage: (0.36, 0.0, 0.14, 0.045), traits: (0.0, 0.17, 0.15, 0.6) }
+        VodLayout { stage: (0.36, 0.0, 0.14, 0.045), traits: (0.0, 0.17, 0.15, 0.6), level: (0.15, 0.815, 0.1, 0.045) }
     }
+}
+
+/// Fill in an observation from the trait panel's text.
+fn read_panel(o: &mut Observation, text: &str, data: &Dataset) {
+    o.all_traits = parse_panel(text, data);
+    o.traits = active(&o.all_traits, data);
 }
 
 /// Reads text from a picture (BGRA pixels, width, height).
@@ -112,28 +121,40 @@ pub fn analyze(ffmpeg: &Path, file: &Path, every: f64, layout: &VodLayout, ocr: 
     crops(ffmpeg, file, every, layout.stage, 360, (w, h), |i, px, cw, ch| {
         let t = i as f64 * every;
         match ocr.text(px, cw, ch) {
-            Ok(text) => obs.push(Observation { t, stage: parse_stage(&text), traits: Vec::new() }),
+            Ok(text) => obs.push(Observation { t, stage: parse_stage(&text), ..Default::default() }),
             Err(e) => {
                 error = Some(e);
                 return false;
             }
         }
-        progress(t / 2.0, duration)
+        progress(t / 3.0, duration)
     })?;
     if let Some(e) = error {
         return Err(e);
+    }
+    // The level: for when each level was reached, and to place frames
+    // whose stage could not be read.
+    {
+        crops(ffmpeg, file, every, layout.level, 240, (w, h), |i, px, cw, ch| {
+            if let Some(o) = obs.get_mut(i) {
+                if let Ok(text) = ocr.text(px, cw, ch) {
+                    o.level = parse_level(&text);
+                }
+            }
+            progress(duration / 3.0 + i as f64 * every / 3.0, duration)
+        })?;
     }
     let mut stopped = false;
     crops(ffmpeg, file, every, layout.traits, 420, (w, h), |i, px, cw, ch| {
         let t = i as f64 * every;
         if let Some(o) = obs.get_mut(i) {
-            if o.stage.is_some() {
+            if o.when().is_some() {
                 if let Ok(text) = ocr.text(px, cw, ch) {
-                    o.traits = parse_traits(&text, data);
+                    read_panel(o, &text, data);
                 }
             }
         }
-        let go = progress(duration / 2.0 + t / 2.0, duration);
+        let go = progress(duration * 2.0 / 3.0 + t / 3.0, duration);
         stopped = !go;
         go
     })?;
@@ -241,15 +262,16 @@ pub fn watch_window(
             }
         };
         let (px, cw, ch) = crop(&frame, w, h, layout.stage);
-        let stage = parse_stage(&ocr.text(&px, cw, ch)?);
-        let traits = if stage.is_some() {
+        let mut o = Observation { t, stage: parse_stage(&ocr.text(&px, cw, ch)?), ..Default::default() };
+        let (px, cw, ch) = crop(&frame, w, h, layout.level);
+        o.level = parse_level(&ocr.text(&px, cw, ch)?);
+        if o.when().is_some() {
             let (px, cw, ch) = crop(&frame, w, h, layout.traits);
-            parse_traits(&ocr.text(&px, cw, ch)?, data)
-        } else {
-            Vec::new()
-        };
-        obs.push(Observation { t, stage, traits });
-        if stage.is_some_and(|s| s >= until) {
+            read_panel(&mut o, &ocr.text(&px, cw, ch)?, data);
+        }
+        let done = o.when().is_some_and(|s| s >= until);
+        obs.push(o);
+        if done {
             break;
         }
     }
@@ -284,14 +306,19 @@ mod tests {
         let f = f.to_string_lossy().to_string();
         let mut data = Dataset::default();
         data.traits.insert("Penta".into(), Trait { api: "Penta".into(), name: "Pentakill".into(), icon: String::new(), breakpoints: vec![2, 4], styles: vec![], ..Default::default() });
-        // Frames at 2, 7, 12, 17 s: stage, then traits, per frame with a stage.
-        let mut ocr = Script(vec!["1-4", "", "2-1", "2 Pentakill", "nothing", "3-2", "3 Pentakill"], 0);
+        data.traits.insert("Jugg".into(), Trait { api: "Jugg".into(), name: "Juggernaut".into(), icon: String::new(), breakpoints: vec![2, 4], styles: vec![], ..Default::default() });
+        // Frames at 2, 7, 12, 17, 22 s: the stage (else the level), then the
+        // traits for each frame placed in the game.
+        let mut ocr = Script(vec!["1-4", "Lvl. 2", "", "2-1", "Lvl. 3", "2 Pentakill\n1 Juggernaut", "nothing", "", "", "Lvl. 4  2/6", "3 Pentakill", "3-2", "Lv 6", "4 Pentakill"], 0);
         let obs = watch_window(Path::new("ffmpeg"), &f, 2.0, 28.0, 5.0, (3, 2), &VodLayout::default(), &mut ocr, &data, &mut |_, _| true).unwrap();
-        assert_eq!(obs.len(), 4, "{obs:?}");
+        assert_eq!(obs.len(), 5, "{obs:?}");
         assert_eq!(obs[1].stage, Some((2, 1)));
         assert_eq!(obs[1].traits, vec![("Penta".to_string(), 2)]);
-        assert_eq!(obs[2].stage, None);
-        assert_eq!((obs[3].t, obs[3].stage), (17.0, Some((3, 2))));
+        assert_eq!(obs[1].all_traits, vec![("Penta".to_string(), 2), ("Jugg".to_string(), 1)]);
+        assert_eq!((obs[2].stage, obs[2].level), (None, None));
+        assert_eq!((obs[3].stage, obs[3].level, obs[3].when()), (None, Some(4), Some((2, 3))));
+        assert_eq!(obs[3].traits, vec![("Penta".to_string(), 3)]);
+        assert_eq!((obs[4].t, obs[4].stage), (22.0, Some((3, 2))));
         assert!(frame_at(Path::new("ffmpeg"), &f, 5.0).unwrap().len() == (FRAME.0 * FRAME.1 * 4) as usize);
     }
 
@@ -314,7 +341,7 @@ mod tests {
     #[test]
     fn layout_defaults_are_on_screen() {
         let l = VodLayout::default();
-        for (x, y, w, h) in [l.stage, l.traits] {
+        for (x, y, w, h) in [l.stage, l.traits, l.level] {
             assert!(x >= 0.0 && y >= 0.0 && x + w <= 1.0 && y + h <= 1.0);
         }
     }
@@ -363,7 +390,8 @@ mod tests {
         data.traits.insert("Penta".into(), Trait { api: "Penta".into(), name: "Pentakill".into(), icon: String::new(), breakpoints: vec![2, 4], styles: vec![], ..Default::default() });
         // Stage crops at 0, 10, 20 s, then trait crops for the frames with a
         // stage (0 and 20 s; 10 s showed none).
-        let mut ocr = Script(vec!["Stage 1-2", "", "2-1", "", "2 Pentakill 2/4"], 0);
+        // Then the level for the frame with no stage (10 s: none either).
+        let mut ocr = Script(vec!["Stage 1-2", "", "2-1", "", "", "", "", "2 Pentakill 2/4"], 0);
         let mut calls = 0;
         let obs = analyze(Path::new("ffmpeg"), &f, 10.0, &VodLayout::default(), &mut ocr, &data, &mut |_, _| {
             calls += 1;

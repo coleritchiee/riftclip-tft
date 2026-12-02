@@ -1129,6 +1129,8 @@ pub struct StreamersView {
     /// Tracked players' games are being fetched; when that last finished.
     syncing: bool,
     synced_at: Option<i64>,
+    /// Stats over every tracked player (key "") and each one (by Riot ID).
+    overviews: std::collections::BTreeMap<String, tft::streamers::Overview>,
 }
 
 /// Tracked players with their stats, what their openers turn into, the
@@ -1153,11 +1155,14 @@ pub fn tft_streamers(state: State<AppState>) -> StreamersView {
     StreamersView {
         openers: tft::streamers::opener_stats(&store.vods, &data),
         players,
-        vods: store.vods,
+        vods: store.vods.clone(),
         recordings,
         analyzing: state.tft_vod_running.load(std::sync::atomic::Ordering::SeqCst),
         syncing: state.tft_streamers_syncing.load(std::sync::atomic::Ordering::SeqCst),
         synced_at: store.synced_at,
+        overviews: std::iter::once((String::new(), tft::streamers::overview(&store, None, &data)))
+            .chain(store.tracked.iter().map(|t| (t.riot_id.clone(), tft::streamers::overview(&store, Some(std::slice::from_ref(&t.riot_id)), &data))))
+            .collect(),
     }
 }
 
@@ -1333,7 +1338,7 @@ pub fn watch_all(app: &AppHandle, only: Option<String>) -> Result<usize, String>
     let result = (|| -> Result<usize, String> {
         let mut ocr = FrameOcr(recorder::screen_text::ScreenText::new().map_err(|e| format!("text recognition is not available: {e}"))?);
         let r = |a: [f32; 4]| (a[0], a[1], a[2], a[3]);
-        let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits) };
+        let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level) };
         let analysis = tft::packages::analyze(&data, &read_tft_edits(&state));
         // What to read: (player, VOD, Riot game, seconds into the VOD).
         let store = read_streamers(&state);
@@ -1502,7 +1507,7 @@ pub fn tft_vod_analyze(app: AppHandle, state: State<AppState>, path: String, pla
             let data = tft_dataset(&state).ok_or("Open TFT lines once so the comps are loaded.")?;
             let mut ocr = FrameOcr(recorder::screen_text::ScreenText::new().map_err(|e| format!("text recognition is not available: {e}"))?);
             let r = |a: [f32; 4]| (a[0], a[1], a[2], a[3]);
-            let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits) };
+            let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level) };
             let mut last = std::time::Instant::now();
             let obs = tft::vod::analyze(ffmpeg.path(), &file, every, &layout, &mut ocr, &data, &mut |done, total| {
                 if last.elapsed().as_millis() > 400 {

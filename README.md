@@ -135,10 +135,20 @@ instant replays. Marks on its timeline come from you:
   those games in the streamer's Twitch VODs (Twitch's official API, your own application) and
   reads its early game straight from the stream: yt-dlp or streamlink (installed by you, set in
   Settings) gives the video's address, and ffmpeg grabs one frame every 20 s from about stage
-  1-4 until 3-2, so the broadcast is never downloaded. Each frame's stage and trait panel are read
-  with Windows' text recognition; the fullest stage-2 board is the opener (matched to tftflow's
-  openers and packages), kept with the game's placement and final comp from Riot. **Keep
-  collecting** does all of this every three hours while Riftclip runs. **Openers and what they
+  1-4 until 3-2, so the broadcast is never downloaded. Each frame's stage, level and trait panel
+  are read with Windows' text recognition (where the stage can't be read, the level places the
+  frame: 3 is about 2-1, 5 about 2-5, 6 about 3-2). The panel lists every trait on the board,
+  active or not, so the units are worked out from the counts: the set of different units whose
+  traits add up exactly (cheap units early, units tftflow's openers use, not locked units, at
+  most as many as the level allows), or the closest fit when an emblem or a misread breaks it.
+  The fullest stage-2 board is the opener (matched to tftflow's openers by its units, else its
+  traits), kept with the game's placement, augments and final comp from Riot, and the round
+  each level was reached. **Keep
+  collecting** does all of this every three hours while Riftclip runs. The page opens on **All
+  tracked players** (pick one streamer to see theirs): games and placements, the comps they play
+  most, **Leveling cadence** (the average round each level is reached, in top-4 games and the
+  rest), **Augments** (Riot's match data: the most picked first, second and third augments with
+  their average placement) and the openers. **Openers and what they
   became** ranks openers by placement (Strongest, pulled toward 4.5 with few games) or by how
   often they are played, with what they turned into. **Read a video** does the same for a file
   (a saved VOD or your own TFT recording). Kept in `tftflow/streamers.json`.

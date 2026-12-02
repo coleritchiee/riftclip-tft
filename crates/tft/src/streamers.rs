@@ -62,8 +62,38 @@ pub struct Observation {
     pub t: f64,
     /// (stage, round), e.g. (2, 1).
     pub stage: Option<(u8, u8)>,
-    /// Traits on the board: (trait API name, units in it).
+    /// Active traits on the board: (trait API name, units in it).
     pub traits: Vec<(String, u32)>,
+    /// The player's level, as shown above the shop.
+    #[serde(default)]
+    pub level: Option<u8>,
+    /// Every trait in the panel, active or not (to work out the units).
+    #[serde(default)]
+    pub all_traits: Vec<(String, u32)>,
+}
+
+impl Observation {
+    /// The stage, or when it could not be read, about where a player of that
+    /// level is.
+    pub fn when(&self) -> Option<(u8, u8)> {
+        self.stage.or(self.level.map(stage_for_level))
+    }
+}
+
+/// About where in the game a player of a level is, levelling as most do:
+/// 3 at 2-1, 5 by 2-5, 6 at 3-2, 7 at 3-5, 8 at 4-2.
+pub fn stage_for_level(level: u8) -> (u8, u8) {
+    match level {
+        0..=2 => (1, 3),
+        3 => (2, 1),
+        4 => (2, 3),
+        5 => (2, 5),
+        6 => (3, 2),
+        7 => (3, 5),
+        8 => (4, 2),
+        9 => (5, 1),
+        _ => (5, 5),
+    }
 }
 
 /// One game in a VOD, summarised.
@@ -76,6 +106,21 @@ pub struct VodGame {
     pub stages: Vec<((u8, u8), Vec<(String, u32)>)>,
     /// The fullest stage-2 board's traits.
     pub opener_traits: Vec<(String, u32)>,
+    /// The units of that board, worked out from every trait in the panel
+    /// (active and not); `opener_units_exact` when they explain every count.
+    #[serde(default)]
+    pub opener_units: Vec<String>,
+    #[serde(default)]
+    pub opener_units_exact: bool,
+    /// Same for the fullest stage-3 board.
+    #[serde(default)]
+    pub stage3_units: Vec<String>,
+    /// Stages were partly worked out from the player's level.
+    #[serde(default)]
+    pub from_level: bool,
+    /// When each level was first seen: (level, stage-round).
+    #[serde(default)]
+    pub levels: Vec<(u8, (u8, u8))>,
     /// The tftflow opener it is closest to, if any.
     pub opener: Option<String>,
     /// Packages whose traits the opener has.
@@ -140,10 +185,48 @@ fn letters(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric() || *c == '/').flat_map(char::to_lowercase).filter(|c| c.is_alphabetic() || *c == '/').collect()
 }
 
-/// The traits in recognised trait-panel text: each line naming a trait,
-/// with the first number on the line (the panel shows the unit count before
-/// the name, then the breakpoints). Only traits the count activates are kept.
-pub fn parse_traits(text: &str, data: &Dataset) -> Vec<(String, u32)> {
+/// The player's level in recognised text: "Lvl. 5", "Lv 5", "Level 5", or
+/// a lone number 1-10 that is not the XP ("4/10").
+pub fn parse_level(text: &str) -> Option<u8> {
+    let lower = text.to_lowercase();
+    let ok = |n: u32| (1..=10).contains(&n).then_some(n as u8);
+    for key in ["level", "lvl", "lv"] {
+        if let Some(i) = lower.find(key) {
+            let rest = &lower[i + key.len()..];
+            let digits: String = rest.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+            let gap = rest.chars().take_while(|c| !c.is_ascii_digit()).count();
+            if gap <= 3 {
+                if let Some(n) = digits.parse().ok().and_then(ok) {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    // Numbers not next to a slash.
+    let chars: Vec<char> = lower.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let j = (i..chars.len()).find(|&k| !chars[k].is_ascii_digit()).unwrap_or(chars.len());
+            let near_slash = |k: Option<usize>| k.and_then(|k| chars.get(k)).is_some_and(|c| *c == '/');
+            if !near_slash(i.checked_sub(1)) && !near_slash(Some(j)) {
+                let n: String = chars[i..j].iter().collect();
+                if let Some(n) = n.parse().ok().and_then(ok) {
+                    return Some(n);
+                }
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Every trait in recognised trait-panel text, active or not: each line
+/// naming a trait, with the first number on the line (the unit count; a
+/// unique trait shows none and counts one).
+pub fn parse_panel(text: &str, data: &Dataset) -> Vec<(String, u32)> {
     let names: Vec<(String, &str)> = data.traits.values().map(|t| (letters(&t.name), t.api.as_str())).filter(|(n, _)| n.len() >= 3).collect();
     let mut out: BTreeMap<String, u32> = BTreeMap::new();
     for line in text.lines() {
@@ -151,17 +234,133 @@ pub fn parse_traits(text: &str, data: &Dataset) -> Vec<(String, u32)> {
         // The longest trait name in the line ("K/DA" before "DA").
         let Some((_, api)) = names.iter().filter(|(n, _)| l.contains(n.as_str())).max_by_key(|(n, _)| n.len()) else { continue };
         let count = line.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty()).and_then(|p| p.parse::<u32>().ok());
-        let Some(n) = count.filter(|n| (1..=15).contains(n)) else { continue };
-        let active = data.traits.get(*api).is_some_and(|t| t.reached(n) > 0);
-        if active {
-            let e = out.entry(api.to_string()).or_default();
-            *e = (*e).max(n);
-        }
+        let unique = data.traits.get(*api).is_some_and(|t| t.is_unique());
+        let n = match count.filter(|n| (1..=15).contains(n)) {
+            Some(n) => n,
+            None if unique => 1,
+            None => continue,
+        };
+        let e = out.entry(api.to_string()).or_default();
+        *e = (*e).max(n);
     }
     let mut v: Vec<(String, u32)> = out.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     v
 }
+
+/// The traits in recognised trait-panel text: each line naming a trait,
+/// with the first number on the line (the panel shows the unit count before
+/// the name, then the breakpoints). Only traits the count activates are kept.
+pub fn parse_traits(text: &str, data: &Dataset) -> Vec<(String, u32)> {
+    active(&parse_panel(text, data), data)
+}
+
+/// The traits of a panel that their count activates.
+pub fn active(all: &[(String, u32)], data: &Dataset) -> Vec<(String, u32)> {
+    all.iter().filter(|(t, n)| data.traits.get(t).is_some_and(|x| x.reached(*n) > 0 && !x.is_unique())).cloned().collect()
+}
+
+// ---------------------------------------------------------------- units from traits
+
+/// The units on a board, worked out from the trait panel (every trait with
+/// its unit count, active or not): the set of different units whose traits
+/// add up to those counts. Of the sets that fit, the likeliest at that
+/// point of the game: cheap units early, units tftflow's openers use, and
+/// not units that still need unlocking. Where nothing fits exactly (an
+/// emblem, a trait from an augment, a misread), the set explaining the most
+/// is taken and `exact` is false. A panel too long to show every trait
+/// (`truncated`) lets units have traits it does not list.
+pub fn units_from_traits(all: &[(String, u32)], data: &Dataset, max_units: usize, stage: u8, truncated: bool) -> Option<(Vec<String>, bool)> {
+    if all.is_empty() {
+        return None;
+    }
+    let idx: BTreeMap<&str, usize> = all.iter().enumerate().map(|(i, (t, _))| (t.as_str(), i)).collect();
+    let need: Vec<u32> = all.iter().map(|t| t.1).collect();
+    let in_openers: std::collections::BTreeSet<&str> = data.comps.iter().flat_map(|c| c.openers.iter().flat_map(|o| o.example.iter().map(String::as_str).chain(o.formula.iter().flat_map(|f| f.units.iter().map(String::as_str))))).collect();
+    // (unit, the panel traits it adds to, how unlikely it is)
+    let mut cands: Vec<(&str, Vec<usize>, f64)> = data
+        .units
+        .values()
+        .filter(|u| !u.traits.is_empty())
+        .filter_map(|u| {
+            let hits: Vec<usize> = u.traits.iter().filter_map(|t| idx.get(t.as_str()).copied()).collect();
+            let fits = if truncated { !hits.is_empty() } else { hits.len() == u.traits.len() };
+            if !fits {
+                return None;
+            }
+            let cost = match (stage <= 2, u.cost) {
+                (true, 0..=1) => 0.0,
+                (true, 2) => 0.3,
+                (true, 3) => 1.0,
+                (true, 4) => 3.0,
+                (true, _) => 6.0,
+                (false, 0..=2) => 0.1,
+                (false, 3) => 0.3,
+                (false, 4) => 1.5,
+                (false, _) => 4.0,
+            };
+            let unlock = if u.unlock.is_some() { 2.0 } else { 0.0 };
+            let known = if in_openers.contains(u.api.as_str()) { -0.4 } else { 0.0 };
+            // A trait the panel does not list (allowed only when it is cut off).
+            let hidden = (u.traits.len() - hits.len()) as f64 * 0.5;
+            Some((u.api.as_str(), hits, cost + unlock + known + hidden))
+        })
+        .collect();
+    // Units in more traits first: they settle more of the counts.
+    cands.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(b.0)));
+
+    struct Search<'a> {
+        cands: &'a [(&'a str, Vec<usize>, f64)],
+        max: usize,
+        nodes: usize,
+        best: Option<(u32, f64, Vec<usize>)>,
+    }
+    fn go(s: &mut Search, i: usize, left: &mut Vec<u32>, picked: &mut Vec<usize>, weight: f64) {
+        s.nodes += 1;
+        if s.nodes > 400_000 {
+            return;
+        }
+        let missing: u32 = left.iter().sum();
+        let better = match &s.best {
+            None => true,
+            Some((m, w, _)) => missing < *m || (missing == *m && weight < *w - 1e-9),
+        };
+        if better {
+            s.best = Some((missing, weight, picked.clone()));
+        }
+        if missing == 0 || picked.len() >= s.max || i >= s.cands.len() {
+            return;
+        }
+        // Nothing left that could still fill a count.
+        if !s.cands[i..].iter().any(|c| c.1.iter().any(|&t| left[t] > 0)) {
+            return;
+        }
+        let (_, hits, w) = &s.cands[i];
+        if hits.iter().all(|&t| left[t] > 0) {
+            hits.iter().for_each(|&t| left[t] -= 1);
+            picked.push(i);
+            go(s, i + 1, left, picked, weight + w);
+            picked.pop();
+            hits.iter().for_each(|&t| left[t] += 1);
+        }
+        go(s, i + 1, left, picked, weight);
+    }
+    let mut search = Search { cands: &cands, max: max_units.max(1), nodes: 0, best: None };
+    go(&mut search, 0, &mut need.clone(), &mut Vec::new(), 0.0);
+    let (missing, _, picked) = search.best?;
+    if picked.is_empty() {
+        return None;
+    }
+    let mut units: Vec<String> = picked.iter().map(|&i| cands[i].0.to_string()).collect();
+    units.sort_by(|a, b| {
+        let cost = |u: &String| data.units.get(u).map_or(0, |x| x.cost);
+        cost(a).cmp(&cost(b)).then_with(|| a.cmp(b))
+    });
+    Some((units, missing == 0))
+}
+
+/// A panel listing this many traits may be cut off (it scrolls).
+pub const PANEL_ROWS: usize = 9;
 
 // ---------------------------------------------------------------- games
 
@@ -172,7 +371,7 @@ pub fn split_games(obs: &[Observation]) -> Vec<Vec<Observation>> {
     let mut games: Vec<Vec<Observation>> = Vec::new();
     let mut last: Option<((u8, u8), f64)> = None;
     for o in obs {
-        let Some(stage) = o.stage else { continue };
+        let Some(stage) = o.when() else { continue };
         let new = match last {
             None => true,
             Some((prev, at)) => stage < prev && !(stage.0 == prev.0 && prev.1 - stage.1 <= 1) || o.t - at > GAP_SECS,
@@ -184,7 +383,7 @@ pub fn split_games(obs: &[Observation]) -> Vec<Vec<Observation>> {
         last = Some((stage, o.t));
     }
     // A game needs to reach stage 2 to say anything.
-    games.retain(|g| g.iter().any(|o| o.stage.is_some_and(|s| s.0 >= 2)));
+    games.retain(|g| g.iter().any(|o| o.when().is_some_and(|s| s.0 >= 2)));
     games
 }
 
@@ -235,26 +434,43 @@ fn comp_traits(c: &Comp, data: &Dataset) -> Vec<(String, u32)> {
 
 /// Summarise one game's observations.
 pub fn summarize(game: &[Observation], data: &Dataset, analysis: Option<&Analysis>) -> VodGame {
-    // The fullest board seen in each stage-round.
-    let mut by_stage: BTreeMap<(u8, u8), Vec<(String, u32)>> = BTreeMap::new();
+    // The fullest board seen in each stage-round (counting every trait in
+    // the panel when it was read, else the active ones).
+    let size = |o: &Observation| if o.all_traits.is_empty() { units_in(&o.traits) } else { units_in(&o.all_traits) };
+    let mut by_stage: BTreeMap<(u8, u8), &Observation> = BTreeMap::new();
     for o in game {
-        let Some(s) = o.stage else { continue };
-        let e = by_stage.entry(s).or_default();
-        if units_in(&o.traits) > units_in(e) {
-            *e = o.traits.clone();
+        let Some(s) = o.when() else { continue };
+        if by_stage.get(&s).is_none_or(|e| size(o) > size(e)) {
+            by_stage.insert(s, o);
         }
     }
-    let fullest = |pred: &dyn Fn(&(u8, u8)) -> bool| by_stage.iter().filter(|(s, _)| pred(s)).map(|(_, t)| t.clone()).max_by_key(|t| units_in(t)).unwrap_or_default();
-    let opener_traits = fullest(&|s| s.0 == 2);
+    let fullest = |stage: u8| by_stage.iter().filter(|(s, _)| s.0 == stage).map(|(_, o)| *o).max_by_key(|o| size(o));
+    let opener_obs = fullest(2);
+    let opener_traits = opener_obs.map(|o| o.traits.clone()).unwrap_or_default();
     let final_traits = game.iter().rev().find(|o| !o.traits.is_empty()).map(|o| o.traits.clone()).unwrap_or_default();
+    let solve = |o: Option<&Observation>, stage: u8| {
+        let o = o.filter(|o| !o.all_traits.is_empty())?;
+        let max = o.level.map_or(10, |l| l as usize + 1);
+        units_from_traits(&o.all_traits, data, max, stage, o.all_traits.len() >= PANEL_ROWS)
+    };
+    let (opener_units, opener_units_exact) = solve(opener_obs, 2).unwrap_or_default();
+    let stage3_units = solve(fullest(3), 3).map(|(u, _)| u).unwrap_or_default();
 
-    // tftflow's openers: their example boards' traits.
+    // tftflow's openers: their example boards, by units when they are known
+    // (else by traits).
     let mut opener = None;
     let mut best = 0.34;
     for c in &data.comps {
         for o in &c.openers {
             let units: Vec<String> = if o.example.is_empty() { o.formula.iter().filter_map(|s| s.units.first().cloned()).collect() } else { o.example.clone() };
-            let sim = trait_similarity(&opener_traits, &traits_of(&units, data));
+            let by_traits = trait_similarity(&opener_traits, &traits_of(&units, data));
+            let by_units = if opener_units.is_empty() || units.is_empty() {
+                0.0
+            } else {
+                let shared = units.iter().filter(|u| opener_units.contains(u)).count() as f64;
+                shared / (units.len() + opener_units.len()) as f64 * 2.0
+            };
+            let sim = by_traits.max(by_units);
             if sim > best {
                 best = sim;
                 opener = Some(o.name.clone());
@@ -280,8 +496,13 @@ pub fn summarize(game: &[Observation], data: &Dataset, analysis: Option<&Analysi
     VodGame {
         start: game.first().map_or(0.0, |o| o.t),
         end: game.last().map_or(0.0, |o| o.t),
-        stages: by_stage.into_iter().filter(|(_, t)| !t.is_empty()).collect(),
+        stages: by_stage.iter().filter(|(_, o)| !o.traits.is_empty()).map(|(s, o)| (*s, o.traits.clone())).collect(),
+        from_level: game.iter().any(|o| o.stage.is_none() && o.level.is_some()),
+        levels: level_ups(game),
         opener_traits,
+        opener_units,
+        opener_units_exact,
+        stage3_units,
         opener,
         opener_packages,
         final_traits,
@@ -289,6 +510,171 @@ pub fn summarize(game: &[Observation], data: &Dataset, analysis: Option<&Analysi
         placement: None,
         match_id: None,
     }
+}
+
+/// When each level was first seen, from frames where both the stage and
+/// the level were read. A level lower than one already seen is a misread.
+pub fn level_ups(game: &[Observation]) -> Vec<(u8, (u8, u8))> {
+    let mut out: Vec<(u8, (u8, u8))> = Vec::new();
+    let mut top = 0;
+    for o in game {
+        let (Some(stage), Some(level)) = (o.stage, o.level) else { continue };
+        // A jump of more than two levels between frames is a misread too.
+        if level > top && (top == 0 || level <= top + 2) {
+            out.push((level, stage));
+            top = level;
+        }
+    }
+    out
+}
+
+/// A stage-round as a count of rounds from the start (1-1 is 1, 2-1 is 5:
+/// stage 1 has four rounds, the rest seven), to average.
+pub fn round_index(s: (u8, u8)) -> f64 {
+    if s.0 <= 1 {
+        s.1 as f64
+    } else {
+        4.0 + (s.0 as f64 - 2.0) * 7.0 + s.1 as f64
+    }
+}
+
+/// The stage-round nearest a round index.
+pub fn round_at(i: f64) -> (u8, u8) {
+    let i = i.round().max(1.0) as i64;
+    if i <= 4 {
+        (1, i as u8)
+    } else {
+        let k = i - 5;
+        ((2 + k / 7) as u8, (1 + k % 7) as u8)
+    }
+}
+
+// ---------------------------------------------------------------- the overview
+
+/// When players reach a level.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LevelRow {
+    pub level: u8,
+    pub games: u32,
+    /// Average round reached (as a stage-round) and as a round index.
+    pub avg: (u8, u8),
+    pub avg_index: f64,
+    /// The same over games that ended top 4, and over the rest.
+    pub top4: Option<(u8, u8)>,
+    pub bottom4: Option<(u8, u8)>,
+    pub earliest: (u8, u8),
+    pub latest: (u8, u8),
+}
+
+/// An augment as tracked players pick it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AugmentRow {
+    pub api: String,
+    pub picks: u32,
+    pub avg_placement: f64,
+    pub top4: f64,
+    /// Picked first (2-1), second (3-2) or third (4-2).
+    pub by_slot: [u32; 3],
+}
+
+/// Stats over tracked players: all of them together, or one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Overview {
+    pub players: Vec<String>,
+    pub summary: crate::history::Summary,
+    pub by_comp: Vec<(Option<u64>, crate::history::Summary)>,
+    pub openers: Vec<OpenerRow>,
+    pub levels: Vec<LevelRow>,
+    /// VOD games the level-ups were read from.
+    pub level_games: u32,
+    pub augments: Vec<AugmentRow>,
+    /// Augments by when they were picked (2-1, 3-2, 4-2), most picked first.
+    pub augments_by_slot: [Vec<(String, u32, f64)>; 3],
+}
+
+fn avg_f(v: &[f64]) -> Option<f64> {
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+}
+
+/// The overview of `players` (every tracked player when `None`).
+pub fn overview(store: &Store, players: Option<&[String]>, data: &Dataset) -> Overview {
+    let keep = |p: &str| players.is_none_or(|ps| ps.iter().any(|x| x == p));
+    let names: Vec<String> = store.tracked.iter().map(|t| t.riot_id.clone()).filter(|p| keep(p)).collect();
+    let mut games: Vec<crate::history::TftGame> = store.games.iter().filter(|(p, _)| keep(p)).flat_map(|(_, g)| g.iter().cloned()).collect();
+    games.iter_mut().for_each(|g| crate::history::resolve(g, data));
+    let st = crate::history::stats(&games, data);
+    let vods: Vec<VodRecord> = store.vods.iter().filter(|r| keep(&r.player)).cloned().collect();
+
+    // Levels.
+    let mut by_level: BTreeMap<u8, (Vec<f64>, Vec<f64>, Vec<f64>)> = BTreeMap::new();
+    let mut level_games = 0;
+    for g in vods.iter().flat_map(|r| &r.games) {
+        if g.levels.is_empty() {
+            continue;
+        }
+        level_games += 1;
+        for (lvl, s) in &g.levels {
+            // Level 2 and 3 come on their own; the choice starts at 4.
+            if *lvl < 4 {
+                continue;
+            }
+            let e = by_level.entry(*lvl).or_default();
+            let i = round_index(*s);
+            e.0.push(i);
+            match g.placement {
+                Some(p) if p <= 4 => e.1.push(i),
+                Some(_) => e.2.push(i),
+                None => {}
+            }
+        }
+    }
+    let levels = by_level
+        .into_iter()
+        .map(|(level, (all, top, bottom))| {
+            let a = avg_f(&all).unwrap_or(0.0);
+            LevelRow {
+                level,
+                games: all.len() as u32,
+                avg: round_at(a),
+                avg_index: a,
+                top4: avg_f(&top).map(round_at),
+                bottom4: avg_f(&bottom).map(round_at),
+                earliest: round_at(all.iter().copied().fold(f64::MAX, f64::min)),
+                latest: round_at(all.iter().copied().fold(0.0, f64::max)),
+            }
+        })
+        .collect();
+
+    // Augments, from Riot's match data (in the order they were picked).
+    let mut augs: BTreeMap<String, (Vec<u32>, [u32; 3])> = BTreeMap::new();
+    for g in games.iter().filter(|g| g.placement > 0) {
+        for (i, a) in g.augments.iter().enumerate() {
+            let e = augs.entry(a.clone()).or_default();
+            e.0.push(g.placement);
+            if i < 3 {
+                e.1[i] += 1;
+            }
+        }
+    }
+    let mut augments: Vec<AugmentRow> = augs
+        .iter()
+        .map(|(api, (places, slots))| AugmentRow {
+            api: api.clone(),
+            picks: places.len() as u32,
+            avg_placement: places.iter().sum::<u32>() as f64 / places.len() as f64,
+            top4: places.iter().filter(|p| **p <= 4).count() as f64 / places.len() as f64,
+            by_slot: *slots,
+        })
+        .collect();
+    augments.sort_by(|a, b| b.picks.cmp(&a.picks).then_with(|| a.avg_placement.total_cmp(&b.avg_placement)));
+    let augments_by_slot = [0, 1, 2].map(|i| {
+        let mut v: Vec<(String, u32, f64)> = augments.iter().filter(|a| a.by_slot[i] > 0).map(|a| (a.api.clone(), a.by_slot[i], a.avg_placement)).collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.total_cmp(&b.2)));
+        v.truncate(12);
+        v
+    });
+
+    Overview { players: names, summary: st.overall, by_comp: st.by_comp, openers: opener_stats(&vods, data), levels, level_games, augments, augments_by_slot }
 }
 
 /// The Riot match ids whose early game has already been read from a VOD.
@@ -323,6 +709,9 @@ pub struct OpenerRow {
     pub opener: String,
     /// The opener's traits as seen most often.
     pub traits: Vec<(String, u32)>,
+    /// Its units as worked out from the trait panel (the most seen board).
+    #[serde(default)]
+    pub units: Vec<String>,
     pub games: u32,
     /// Players who opened it.
     pub players: Vec<String>,
@@ -350,6 +739,7 @@ fn avg(v: &[u32]) -> Option<f64> {
 /// Every opener seen in the VODs, most played first.
 pub fn opener_stats(records: &[VodRecord], data: &Dataset) -> Vec<OpenerRow> {
     let mut rows: BTreeMap<String, (OpenerRow, BTreeMap<Option<u64>, Vec<u32>>, BTreeMap<Option<u64>, u32>, Vec<u32>)> = BTreeMap::new();
+    let mut boards: BTreeMap<String, BTreeMap<Vec<String>, u32>> = BTreeMap::new();
     for r in records {
         for g in &r.games {
             // A game whose early boards could not be read.
@@ -357,6 +747,10 @@ pub fn opener_stats(records: &[VodRecord], data: &Dataset) -> Vec<OpenerRow> {
                 continue;
             }
             let key = opener_key(g, data);
+            if !g.opener_units.is_empty() {
+                // Boards that explain every trait count weigh more.
+                *boards.entry(key.clone()).or_default().entry(g.opener_units.clone()).or_default() += if g.opener_units_exact { 2 } else { 1 };
+            }
             let e = rows.entry(key.clone()).or_insert_with(|| (OpenerRow { opener: key, traits: g.opener_traits.clone(), ..Default::default() }, BTreeMap::new(), BTreeMap::new(), Vec::new()));
             e.0.games += 1;
             if !r.player.is_empty() && !e.0.players.contains(&r.player) {
@@ -376,6 +770,7 @@ pub fn opener_stats(records: &[VodRecord], data: &Dataset) -> Vec<OpenerRow> {
             into.sort_by(|a, b| b.1.cmp(&a.1));
             row.into = into;
             row.avg_placement = avg(&all);
+            row.units = boards.get(&row.opener).and_then(|b| b.iter().max_by_key(|(_, n)| **n)).map(|(u, _)| u.clone()).unwrap_or_default();
             row
         })
         .collect();
@@ -406,6 +801,85 @@ mod tests {
     }
 
     #[test]
+    fn levels_from_text() {
+        assert_eq!(parse_level("Lvl. 5"), Some(5));
+        assert_eq!(parse_level("Lv 10  0/84"), Some(10));
+        assert_eq!(parse_level("Level: 7"), Some(7));
+        assert_eq!(parse_level("4/10\n6"), Some(6));
+        assert_eq!(parse_level("2/6"), None);
+        assert_eq!(parse_level(""), None);
+        assert_eq!(stage_for_level(3), (2, 1));
+        assert_eq!(stage_for_level(8), (4, 2));
+    }
+
+    #[test]
+    fn rounds_count_and_back() {
+        for s in [(1, 1), (1, 4), (2, 1), (2, 7), (3, 2), (4, 5), (6, 1)] {
+            assert_eq!(round_at(round_index(s)), s);
+        }
+        assert_eq!(round_index((2, 1)), 5.0);
+        assert_eq!(round_at((round_index((3, 2)) + round_index((3, 4))) / 2.0), (3, 3));
+    }
+
+    #[test]
+    fn units_come_from_every_trait_in_the_panel() {
+        let d = data();
+        // Gnar (Penta, Trick), Olaf (Penta, Jugg), Gragas (Jugg, KDA):
+        // Penta 2, Jugg 2, Trick 1, KDA 1 fits exactly.
+        let all = [("Penta", 2), ("Jugg", 2), ("Trick", 1), ("KDA", 1)].map(|(t, n)| (t.to_string(), n)).to_vec();
+        let (units, exact) = units_from_traits(&all, &d, 10, 2, false).unwrap();
+        assert!(exact);
+        assert_eq!(units, vec!["Gnar", "Gragas", "Olaf"]);
+        // Penta 3 needs Karthus too.
+        let all = [("Penta", 3), ("Jugg", 2), ("Trick", 1), ("KDA", 1)].map(|(t, n)| (t.to_string(), n)).to_vec();
+        let (units, exact) = units_from_traits(&all, &d, 10, 2, false).unwrap();
+        assert!(exact);
+        assert_eq!(units.len(), 4);
+        assert!(units.contains(&"Karthus".to_string()));
+        // An emblem's extra count: the best fit, not exact.
+        let all = [("Penta", 2), ("Jugg", 3)].map(|(t, n)| (t.to_string(), n)).to_vec();
+        let (units, exact) = units_from_traits(&all, &d, 10, 2, false).unwrap();
+        assert!(!exact);
+        assert!(units.contains(&"Olaf".to_string()));
+        // At most as many units as the level allows.
+        let all = [("Penta", 3), ("Jugg", 2), ("Trick", 1), ("KDA", 1)].map(|(t, n)| (t.to_string(), n)).to_vec();
+        assert!(units_from_traits(&all, &d, 3, 2, false).unwrap().0.len() <= 3);
+        assert!(units_from_traits(&[], &d, 10, 2, false).is_none());
+    }
+
+    #[test]
+    fn level_ups_and_the_overview() {
+        let d = data();
+        let o = |t: f64, stage: (u8, u8), level: u8| Observation { t, stage: Some(stage), level: Some(level), ..Default::default() };
+        let game = vec![o(0.0, (1, 4), 2), o(20.0, (2, 1), 3), o(40.0, (2, 2), 9), o(60.0, (2, 3), 4), o(80.0, (2, 5), 5), o(100.0, (3, 2), 6), o(120.0, (3, 2), 5)];
+        assert_eq!(level_ups(&game), vec![(2, (1, 4)), (3, (2, 1)), (4, (2, 3)), (5, (2, 5)), (6, (3, 2))]);
+
+        let g = |id: &str, place: u32, augs: &[&str]| crate::history::TftGame { id: id.into(), placement: place, augments: augs.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        let mut store = Store::default();
+        store.tracked = vec![Tracked { riot_id: "A#1".into(), ..Default::default() }, Tracked { riot_id: "B#1".into(), ..Default::default() }];
+        store.games.insert("A#1".into(), vec![g("m1", 1, &["Aug1", "Aug2"]), g("m2", 5, &["Aug1"])]);
+        store.games.insert("B#1".into(), vec![g("m3", 3, &["Aug3", "Aug1"])]);
+        let vg = |place: u32, l4: (u8, u8)| VodGame { placement: Some(place), levels: vec![(4, l4), (5, (2, 5))], ..Default::default() };
+        store.vods = vec![VodRecord { player: "A#1".into(), games: vec![vg(1, (2, 1)), vg(6, (2, 5))], ..Default::default() }, VodRecord { player: "B#1".into(), games: vec![vg(2, (2, 3))], ..Default::default() }];
+
+        let all = overview(&store, None, &d);
+        assert_eq!(all.players.len(), 2);
+        assert_eq!(all.summary.games, 3);
+        assert_eq!(all.level_games, 3);
+        let l4 = all.levels.iter().find(|l| l.level == 4).unwrap();
+        assert_eq!((l4.games, l4.avg, l4.earliest, l4.latest), (3, (2, 3), (2, 1), (2, 5)));
+        assert_eq!((l4.top4, l4.bottom4), (Some((2, 2)), Some((2, 5))));
+        let a1 = &all.augments[0];
+        assert_eq!((a1.api.as_str(), a1.picks, a1.by_slot), ("Aug1", 3, [2, 1, 0]));
+        assert!((a1.avg_placement - 3.0).abs() < 1e-9);
+        assert_eq!(all.augments_by_slot[0][0].0, "Aug1");
+
+        let one = overview(&store, Some(&["B#1".to_string()]), &d);
+        assert_eq!((one.players.clone(), one.summary.games, one.level_games), (vec!["B#1".to_string()], 1, 1));
+        assert_eq!(one.levels[0].avg, (2, 3));
+    }
+
+    #[test]
     fn stages_from_text() {
         assert_eq!(parse_stage("Stage 2-1"), Some((2, 1)));
         assert_eq!(parse_stage("3 - 5 PvP"), Some((3, 5)));
@@ -424,7 +898,7 @@ mod tests {
     }
 
     fn obs(t: f64, stage: (u8, u8), traits: &[(&str, u32)]) -> Observation {
-        Observation { t, stage: Some(stage), traits: traits.iter().map(|(a, n)| (a.to_string(), *n)).collect() }
+        Observation { t, stage: Some(stage), traits: traits.iter().map(|(a, n)| (a.to_string(), *n)).collect(), ..Default::default() }
     }
 
     #[test]
@@ -440,7 +914,7 @@ mod tests {
             // next game
             obs(1000.0, (1, 3), &[]),
             obs(1100.0, (2, 2), &[("KDA", 3)]),
-            Observation { t: 1150.0, stage: None, traits: vec![] },
+            Observation { t: 1150.0, stage: None, ..Default::default() },
             // a game that never reached stage 2 is dropped
             obs(5000.0, (1, 1), &[]),
         ];

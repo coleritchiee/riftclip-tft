@@ -1496,19 +1496,69 @@ function streamersView() {
       h("span", { class: "tft-held" }, vod.games.map(([, at], i) => h("button", { class: "ghost", onclick: () => invoke("open_opgg", { url: `${vod.url}?t=${Math.floor(at / 3600)}h${Math.floor(at / 60) % 60}m${Math.floor(at % 60)}s` }).catch(fail) }, icon("play"), `Game ${i + 1} at ${hms(at)}`))),
       h("button", { class: "ghost", onclick: () => { f.player = st.twitch.player; f.started = localInput(vod.started_at); saveForm(); renderLines(); } }, "Use for analysis"))) : h("p", { class: "dim" }, "No past broadcasts.")) : null;
 
+  // ---- the overview: every tracked player together (default), or one
+  const ovs = v.overviews || {};
+  const scope = ovs[st.scope] ? st.scope : "";
+  const ov = ovs[scope] || { players: [], summary: { games: 0 }, by_comp: [], openers: [], levels: [], level_games: 0, augments: [], augments_by_slot: [[], [], []] };
+  const sr = (x) => (x ? `${x[0]}-${x[1]}` : "–");
+  const short = (id) => id.split("#")[0];
+  const scopeBar = h("div", { class: "seg tft-scope" },
+    h("button", { class: scope === "" ? "active" : "", onclick: () => { st.scope = ""; renderLines(); } }, `All tracked (${tracked.length})`),
+    tracked.map((t) => h("button", { class: scope === t.riot_id ? "active" : "", onclick: () => { st.scope = t.riot_id; renderLines(); } }, short(t.riot_id))));
+  const sm = ov.summary;
+  const vodGames = (scope ? v.vods.filter((r) => r.player === scope) : v.vods).reduce((n, r) => n + r.games.length, 0);
+  const stat = (label, value) => h("div", { class: "tft-stat" }, h("span", { class: "dim small" }, label), h("b", {}, value));
+  const summaryCard = h("div", { class: "card tft-sec" },
+    h("h3", {}, scope ? `${scope}` : "All tracked players", h("span", { class: "r dim" }, scope ? "one player" : ov.players.map(short).join(", "))),
+    h("div", { class: "tft-stats" },
+      stat("Games", sm.games || 0),
+      stat("Avg place", sm.games ? sm.avg_placement.toFixed(2) : "–"),
+      stat("Top 4", sm.games ? pct(sm.top4) : "–"),
+      stat("Wins", sm.games ? sm.wins : "–"),
+      stat("VOD games read", vodGames),
+      stat("Openers seen", ov.openers.length)),
+    ov.by_comp.filter(([c]) => c !== null && comp(c)).length ? h("div", {}, h("span", { class: "dim small" }, "Plays most "),
+      h("span", { class: "tft-held" }, ov.by_comp.filter(([c]) => c !== null && comp(c)).slice(0, 8).map(([c, s2]) => compChip(c, `×${s2.games} · ${s2.avg_placement.toFixed(1)}`)))) : null);
+
+  const levelsCard = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Leveling cadence", h("span", { class: "r dim" }, `round each level is reached, read from ${ov.level_games} VOD game${ov.level_games === 1 ? "" : "s"}`)),
+    ov.levels.length ? h("table", { class: "tft-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Level"), h("th", {}, "Average"), h("th", {}, "In top-4 games"), h("th", {}, "In bottom-4 games"), h("th", {}, "Earliest – latest"), h("th", {}, "Games"))),
+      h("tbody", {}, ov.levels.map((l) => h("tr", {},
+        h("td", {}, h("b", {}, `Level ${l.level}`)),
+        h("td", { class: "num" }, h("b", {}, sr(l.avg))),
+        h("td", { class: "num up" }, sr(l.top4)),
+        h("td", { class: "num down" }, sr(l.bottom4)),
+        h("td", { class: "num dim" }, `${sr(l.earliest)} – ${sr(l.latest)}`),
+        h("td", { class: "num" }, l.games))))) : h("p", { class: "dim" }, "Watch VODs to see when players level (the level above the shop is read with the stage)."));
+
+  const slotNames = ["First (2-1)", "Second (3-2)", "Third (4-2)"];
+  const augmentsCard = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Augments", h("span", { class: "r dim" }, "from Riot's match data, in the order they were picked")),
+    ov.augments.length ? h("div", { class: "tft-aug-cols" }, ov.augments_by_slot.map((list, i) => h("div", {},
+      h("div", { class: "dim small" }, slotNames[i]),
+      list.map(([a, n, avgp]) => h("div", { class: "tft-aug-row" }, augIco(a, "sm"), h("span", { class: "nm" }, augName(a)), h("span", { class: "dim small" }, `×${n}`), h("span", { class: "num" }, avgp.toFixed(2))))))) : h("p", { class: "dim" }, "Sync players to see the augments they pick."),
+    ov.augments.length ? h("details", {}, h("summary", { class: "dim small" }, `All ${ov.augments.length} augments`),
+      h("table", { class: "tft-table" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Augment"), h("th", {}, "Picks"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "1st / 2nd / 3rd pick"))),
+        h("tbody", {}, ov.augments.map((a) => h("tr", {},
+          h("td", {}, augIco(a.api, "sm"), " ", augName(a.api)),
+          h("td", { class: "num" }, a.picks), h("td", { class: "num" }, a.avg_placement.toFixed(2)), h("td", { class: "num" }, pct(a.top4)),
+          h("td", { class: "num dim" }, a.by_slot.join(" / "))))))) : null);
+
   const sortBy = st.openerSort || "strong";
   // Strongest: average placement, pulled toward 4.5 when there are few games.
   const score = (o) => o.avg_placement === null || o.avg_placement === undefined ? 9 : (o.avg_placement * o.games + 4.5 * 2) / (o.games + 2);
-  const openers = [...v.openers].sort(sortBy === "strong" ? (a, b) => score(a) - score(b) : (a, b) => b.games - a.games);
+  const openers = [...ov.openers].sort(sortBy === "strong" ? (a, b) => score(a) - score(b) : (a, b) => b.games - a.games);
   const openersCard = h("div", { class: "card tft-sec" },
-    h("h3", {}, "Openers and what they became", h("span", { class: "r dim" }, `${v.vods.reduce((n, r) => n + r.games.length, 0)} games read from ${v.vods.length} video${v.vods.length === 1 ? "" : "s"}`)),
+    h("h3", {}, "Openers and what they became", h("span", { class: "r dim" }, `${vodGames} games read`)),
     h("div", { class: "seg small-seg" }, [["strong", "Strongest"], ["played", "Most played"]].map(([k, l]) => h("button", { class: sortBy === k ? "active" : "", onclick: () => { st.openerSort = k; renderLines(); } }, l))),
-    v.openers.length ? h("table", { class: "tft-table" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Opener (stage 2)"), h("th", {}, "Games"), h("th", {}, "Players"), h("th", {}, "Avg place"), h("th", {}, "Played into"))),
+    openers.length ? h("table", { class: "tft-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Opener (stage 2)"), h("th", {}, "Games"), scope ? null : h("th", {}, "Players"), h("th", {}, "Avg place"), h("th", {}, "Played into"))),
       h("tbody", {}, openers.map((o) => h("tr", {},
-        h("td", {}, h("b", {}, o.opener), h("div", {}, traitList2(o.traits))),
+        h("td", {}, h("b", {}, o.opener), o.units && o.units.length ? h("div", { class: "tft-units-row" }, o.units.map((u) => unitIco(u, "sm"))) : null, h("div", {}, traitList2(o.traits))),
         h("td", { class: "num" }, o.games),
-        h("td", { class: "dim small" }, o.players.join(", ") || "–"),
+        scope ? null : h("td", { class: "dim small" }, o.players.map(short).join(", ") || "–"),
         h("td", { class: "num" }, o.avg_placement !== null && o.avg_placement !== undefined ? o.avg_placement.toFixed(2) : "–"),
         h("td", {}, h("span", { class: "tft-held" }, o.into.map(([c, n, avgp]) => c !== null && comp(c) ? compChip(c, `×${n}${avgp ? ` · ${avgp.toFixed(1)}` : ""}`) : h("span", { class: "tft-chip static dim" }, `other ×${n}`)))))))) : h("p", { class: "dim" }, "Press Watch VODs for openers (or read a video below) to see openers here."));
 
@@ -1543,15 +1593,16 @@ function streamersView() {
           g.placement ? placeBadge(g.placement) : h("span", { class: "tft-place" }, "?"),
           h("div", { class: "meta" }, h("b", {}, `Game ${i + 1} · ${hms(g.start)}`), h("span", { class: "dim small" }, g.opener ? `Opener: ${g.opener}` : "Opener: not one of tftflow's")),
           h("div", { class: "path" },
-            h("span", { class: "step" }, h("span", { class: "dim small" }, "Stage 2"), traitList2(g.opener_traits)),
+            h("span", { class: "step" }, h("span", { class: "dim small" }, "Stage 2"), g.opener_units && g.opener_units.length ? h("span", { class: "tft-units-row", title: g.opener_units_exact ? "fits every trait count" : "closest fit to the trait counts" }, g.opener_units.map((u) => unitIco(u, "sm"))) : null, traitList2(g.opener_traits)),
             (() => { const s3 = g.stages.filter(([s]) => s[0] === 3).pop(); return s3 ? [h("span", { class: "arrow" }, "→"), h("span", { class: "step" }, h("span", { class: "dim small" }, `Stage ${s3[0][0]}-${s3[0][1]}`), traitList2(s3[1]))] : null; })(),
             h("span", { class: "arrow" }, "→"),
-            h("span", { class: "step" }, h("span", { class: "dim small" }, "Final"), g.final_comp !== null && comp(g.final_comp) ? compChip(g.final_comp) : traitList2(g.final_traits))))) : null);
+            h("span", { class: "step" }, h("span", { class: "dim small" }, "Final"), g.final_comp !== null && comp(g.final_comp) ? compChip(g.final_comp) : traitList2(g.final_traits))),
+          g.levels && g.levels.length ? h("div", { class: "dim small tft-levels" }, "Levels: ", g.levels.filter(([l]) => l >= 4).map(([l, s3]) => `${l} at ${s3[0]}-${s3[1]}`).join(" · "), g.from_level ? " (some stages from the level)" : "") : null)) : null);
     })) : null;
 
   return h("div", { class: "tft-entries" },
     h("p", { class: "dim" }, "Collect what top players do: their games from Riot's API, and from their stream VODs (or your own recordings), the openers they play and what they turn them into."),
-    playersCard, twitchCard, openersCard, analyzeCard, vodsCard);
+    scopeBar, summaryCard, openersCard, levelsCard, augmentsCard, playersCard, twitchCard, analyzeCard, vodsCard);
 }
 
 // ---------------------------------------------------------------- page
