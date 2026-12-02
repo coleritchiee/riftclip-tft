@@ -483,3 +483,46 @@ fn a_new_game_after_a_crash_is_a_new_match() {
     assert_eq!(engine.library().list_matches().unwrap().len(), 2);
 }
 
+
+#[test]
+fn tft_game_is_recorded_from_start_to_exit_without_game_data() {
+    use engine::tft_marks::{KeyMarks, TftKey};
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::default();
+    let mut engine = engine_with(&fake, dir.path(), &AppSettings::default());
+    engine.set_client_info(Vec::new(), "TFT Ranked".into(), "NA1".into()).unwrap();
+
+    let notices = engine.tick_tft(true, NOW);
+    assert!(matches!(&notices[0], Notice::MatchStarted { champion, recording: true, .. } if champion == engine::TFT_MODE));
+    assert!(engine.in_tft());
+    assert_eq!(fake.starts.get(), 1);
+    // Ticking on does not start another match.
+    fake.clock.set(300.0);
+    assert!(engine.tick_tft(true, NOW + 300).is_empty());
+
+    // A hotkey mark, and a roll-down from D presses.
+    assert_eq!(engine.mark_as("Fight", None), Some(300.0));
+    let mut keys = KeyMarks::default();
+    for t in [310.0, 310.6, 311.2, 312.0] {
+        keys.press(TftKey::Reroll, t);
+    }
+    fake.clock.set(320.0);
+    for (at, detail) in keys.take_finished(engine.match_time().unwrap()) {
+        engine.mark_as(&detail, Some(at));
+    }
+
+    // The game closes: the match ends.
+    fake.clock.set(1800.0);
+    let job = finished(engine.tick_tft(false, NOW + 1800)).unwrap();
+    assert_eq!(job.duration, 1800.0);
+    assert!(!engine.in_tft());
+    let m = engine.library().get_match(job.match_id).unwrap();
+    assert_eq!((m.game_mode.as_str(), m.queue.as_str(), m.result.as_str()), ("TFT", "TFT Ranked", ""));
+    let events: Vec<(f64, String)> = engine.library().events(job.match_id).unwrap().into_iter().map(|e| (e.rec_time, e.detail)).collect();
+    assert_eq!(events, vec![(300.0, "Fight".to_string()), (310.0, "Roll down (4 rerolls)".to_string())]);
+    assert!(engine.library().players(job.match_id).unwrap().is_empty());
+
+    // The next TFT game is a new match.
+    assert!(matches!(engine.tick_tft(true, NOW + 2000)[0], Notice::MatchStarted { .. }));
+    assert_ne!(engine.status(), Status::Idle);
+}

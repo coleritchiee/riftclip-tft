@@ -6,6 +6,7 @@ use crate::overlay::{OverlayState, Phase};
 use crate::post::{PostJob, PostReport};
 use crate::replay::{self, RespawnWatch};
 use crate::session::{Engine, Notice, RecorderBackend, Status};
+use crate::tft_marks::{KeyMarks, TftKey};
 use league::client::{LcuClient, LiveClient};
 use league::ddragon::StaticData;
 use league::process::ProcessWatcher;
@@ -22,6 +23,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub enum Command {
     /// Add a manual marker to the current match.
     Mark,
+    /// Add a marker with this text (e.g. "Fight" in TFT).
+    MarkAs(String),
+    /// A TFT key (D or F) went down; bursts become roll-down and XP marks.
+    TftKey(TftKey),
     /// Settings were changed in the database.
     ReloadSettings,
     /// The show-ranks key went down (`true`) or up (`false`).
@@ -37,7 +42,8 @@ pub enum Update {
     Phase(Phase),
     /// Forward to the overlay process, if one is running.
     Overlay(proto::Message),
-    MatchStarted { match_id: i64, champion: String, recording: bool },
+    /// `tft`: a Teamfight Tactics game, tracked without reading the game.
+    MatchStarted { match_id: i64, champion: String, recording: bool, tft: bool },
     RecordingFailed(String),
     Event { rec_time: f64, detail: String, involvement: Involvement },
     /// Result of a `Mark` command: the recording time, or `None` outside a match.
@@ -65,6 +71,16 @@ enum Internal {
     Info(String),
     Replay(Result<(PathBuf, f64), String>),
     ChampSelect(Option<crate::champselect::ChampSelectView>),
+    /// Which game the running game process is, with the queue and region.
+    Kind { kind: GameKind, queue: String, region: String },
+}
+
+/// League of Legends or Teamfight Tactics. TFT is never read: its matches run
+/// from the game process starting to it closing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GameKind {
+    League,
+    Tft,
 }
 
 pub struct Runner {
@@ -115,6 +131,38 @@ fn fetch_client_info(tx: Sender<Internal>) {
             }
             std::thread::sleep(Duration::from_secs(3));
         }
+    });
+}
+
+/// Ask the League client which game is starting, before anything is read
+/// from the game itself. If the client cannot say within about a minute, it
+/// is taken to be League (as before TFT was told apart).
+fn detect_game_kind(tx: Sender<Internal>) {
+    std::thread::spawn(move || {
+        let mut watcher = ProcessWatcher::new();
+        for _ in 0..40 {
+            if let Some(creds) = watcher.client_credentials() {
+                let client = LcuClient::new(&creds);
+                if let Ok(session) = client.gameflow_session() {
+                    if session.knows_game() {
+                        let kind = if session.is_tft() { GameKind::Tft } else { GameKind::League };
+                        let queue = if session.queue_description.is_empty() {
+                            league::lcu::queue_name(session.queue_id).to_string()
+                        } else {
+                            session.queue_description
+                        };
+                        let region = client.region().unwrap_or_default();
+                        let _ = tx.send(Internal::Kind { kind, queue, region });
+                        return;
+                    }
+                }
+            }
+            if watcher.game_pid().is_none() {
+                return; // game closed while we were waiting
+            }
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        let _ = tx.send(Internal::Kind { kind: GameKind::League, queue: String::new(), region: String::new() });
     });
 }
 
@@ -257,6 +305,10 @@ impl Runner {
         // is seen both as a kill event and as the game's "dead" flag).
         let mut replay_started = false;
         let mut live_error: Option<String> = None;
+        // Which game is running; nothing is read from the game until known.
+        let mut game_kind: Option<GameKind> = None;
+        let mut kind_requested = false;
+        let mut key_marks = KeyMarks::default();
         replay::clean(&self.base_dir, None);
         // Apply the recording limits once at start, e.g. after they were changed.
         match crate::manage::apply_retention(self.engine.library(), &self.engine.settings().retention_policy(), now_unix(), None) {
@@ -329,6 +381,12 @@ impl Runner {
             match commands.recv_timeout(Duration::from_millis(200)) {
                 Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => break 'main,
                 Ok(Command::Mark) => on_update(Update::Marked(self.engine.mark())),
+                Ok(Command::MarkAs(text)) => on_update(Update::Marked(self.engine.mark_as(&text, None))),
+                Ok(Command::TftKey(key)) => {
+                    if let (true, Some(t)) = (self.engine.in_tft(), self.engine.match_time()) {
+                        key_marks.press(key, t);
+                    }
+                }
                 Ok(Command::HoldRanks(held)) => overlay_out!(overlay.hold_ranks(held, now())),
                 Ok(Command::ToggleGold) => overlay_out!(overlay.toggle_gold(now())),
                 Ok(Command::ReloadSettings) => {
@@ -374,6 +432,20 @@ impl Runner {
                     }
                     Internal::Replay(Err(e)) => on_update(Update::Error(format!("instant replay failed: {e}"))),
                     Internal::ChampSelect(view) => on_update(Update::ChampSelect(view)),
+                    Internal::Kind { kind, queue: q, region: r } => {
+                        // Only for the game that asked; a closed game starts over.
+                        if kind_requested && game_kind.is_none() {
+                            on_update(Update::Info(format!("game is {}", if kind == GameKind::Tft { "Teamfight Tactics: recording without reading the game" } else { "League of Legends" })));
+                            game_kind = Some(kind);
+                            if kind == GameKind::Tft {
+                                queue = q;
+                                region = r;
+                                if let Err(e) = self.engine.set_client_info(Vec::new(), queue.clone(), region.clone()) {
+                                    on_update(Update::Error(format!("could not store the queue: {e}")));
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -390,8 +462,21 @@ impl Runner {
                 if !game_running {
                     match_over = false;
                 }
+                if game_running && game_kind.is_none() && !kind_requested {
+                    kind_requested = true;
+                    detect_game_kind(tx.clone());
+                }
 
-                let data = if game_running && !match_over {
+                // TFT: roll-downs and XP buys from the keys, once each burst is over.
+                if self.engine.in_tft() {
+                    let until = if game_running { self.engine.match_time().unwrap_or(0.0) } else { f64::INFINITY };
+                    for (at, detail) in key_marks.take_finished(until) {
+                        self.engine.mark_as(&detail, Some(at));
+                    }
+                }
+
+                // The game's own data is read only once it is known to be League.
+                let data = if game_running && !match_over && game_kind == Some(GameKind::League) {
                     let fetched = live_client.all_game_data_raw().map_err(|e| e.to_string()).and_then(|text| {
                         AllGameData::parse(&text).map_err(|e| {
                             // Keep the response that could not be read, for diagnosis.
@@ -420,11 +505,17 @@ impl Runner {
                     None
                 };
                 let mut started_now = false;
-                for notice in self.engine.tick(game_running, data.as_ref(), now_unix()) {
+                let notices = if game_kind == Some(GameKind::Tft) {
+                    self.engine.tick_tft(game_running, now_unix())
+                } else {
+                    self.engine.tick(game_running, data.as_ref(), now_unix())
+                };
+                for notice in notices {
                     match notice {
                         Notice::MatchStarted { match_id, champion, recording } => {
                             started_now = true;
-                            on_update(Update::MatchStarted { match_id, champion, recording });
+                            let tft = self.engine.in_tft();
+                            on_update(Update::MatchStarted { match_id, champion, recording, tft });
                         }
                         Notice::RecordingFailed(e) => on_update(Update::RecordingFailed(e)),
                         Notice::Event { rec_time, event } => {
@@ -455,7 +546,7 @@ impl Runner {
                 // ---- phase
                 let phase = match (game_running, self.engine.status()) {
                     (_, Status::InGame { .. }) => Phase::InGame,
-                    (true, Status::Idle) if !match_over => Phase::Loading,
+                    (true, Status::Idle) if !match_over && game_kind == Some(GameKind::League) => Phase::Loading,
                     _ => Phase::Idle,
                 };
                 if phase != overlay.phase() {
@@ -467,10 +558,16 @@ impl Runner {
                         respawn = RespawnWatch::default();
                         replay_started = false;
                         replay::clean(&self.base_dir, None);
-                    } else if !client_requested {
-                        client_requested = true;
-                        fetch_client_info(tx.clone());
                     }
+                }
+                // Ranks and the queue from the League client, for League games.
+                if phase != Phase::Idle && !client_requested && game_kind == Some(GameKind::League) {
+                    client_requested = true;
+                    fetch_client_info(tx.clone());
+                }
+                if !game_running {
+                    game_kind = None;
+                    kind_requested = false;
                 }
 
                 // ---- overlay data
@@ -482,7 +579,7 @@ impl Runner {
                         on_update(Update::Error(format!("could not store ranks: {e}")));
                     }
                 }
-                if phase == Phase::InGame {
+                if phase == Phase::InGame && game_kind == Some(GameKind::League) {
                     if let Some(me) = data.as_ref().and_then(|d| d.me()) {
                         let was_dead = respawn.is_dead();
                         if respawn.update(me.is_dead) {

@@ -38,6 +38,8 @@ pub struct StatusInfo {
     pub recording: bool,
     /// Unix time the current match started.
     pub since: Option<i64>,
+    /// The current match is Teamfight Tactics.
+    pub tft: bool,
 }
 
 /// Shared with commands and hotkey handlers.
@@ -65,6 +67,10 @@ enum Hotkey {
     Ranks,
     ReplayFullscreen,
     ReplayClose,
+    TftFight,
+    /// TFT's own keys, watched (never taken) for roll-down and XP marks.
+    TftReroll,
+    TftBuyXp,
 }
 
 impl Hotkey {
@@ -74,6 +80,9 @@ impl Hotkey {
             Hotkey::Ranks => "ranks",
             Hotkey::ReplayFullscreen => "replay full screen / replay again",
             Hotkey::ReplayClose => "replay close",
+            Hotkey::TftFight => "TFT fight mark",
+            Hotkey::TftReroll => "TFT reroll (D)",
+            Hotkey::TftBuyXp => "TFT buy XP (F)",
         }
     }
 }
@@ -193,6 +202,8 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
 
         let mut overlay_stale = false;
         let mut in_match = false;
+        // The current match is TFT: no overlay and no instant replays.
+        let mut tft_match = false;
         let mut finishing = 0u32;
         runner.run(rx, &mut |update| match update {
             Update::Phase(phase) => {
@@ -201,9 +212,11 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                         overlay = None; // dropping it closes the overlay
                         replay_window::destroy(&app);
                         in_match = false;
+                        tft_match = false;
                         {
                             let state = app.state::<AppState>();
                             let mut st = state.status.lock().unwrap();
+                            st.tft = false;
                             st.match_id = None;
                             st.recording = false;
                             st.since = None;
@@ -213,6 +226,7 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                             set_status("Idle");
                         }
                     }
+                    Phase::InGame if tft_match => {}
                     Phase::Loading | Phase::InGame => {
                         if phase == Phase::InGame && current_settings(&app.state::<AppState>()).replay.enabled {
                             replay_window::prepare(&app);
@@ -247,11 +261,13 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                     }
                 }
             }
-            Update::MatchStarted { match_id, champion, recording } => {
+            Update::MatchStarted { match_id, champion, recording, tft } => {
                 in_match = true;
+                tft_match = tft;
                 {
                     let state = app.state::<AppState>();
                     let mut st = state.status.lock().unwrap();
+                    st.tft = tft;
                     st.match_id = Some(match_id);
                     st.recording = recording;
                     st.since = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
@@ -339,8 +355,18 @@ pub fn register_hotkeys(_app: &AppHandle, state: &AppState) -> Result<(), String
     }
     // The replay keys act during a match (F10 can show the last replay
     // again) and while a replay is showing.
-    let in_match = state.status.lock().unwrap().match_id.is_some();
-    if in_match || state.replay.lock().unwrap().showing {
+    let (in_match, in_tft) = {
+        let st = state.status.lock().unwrap();
+        (st.match_id.is_some(), st.match_id.is_some() && st.tft)
+    };
+    if in_tft {
+        wanted.push((settings.hotkeys.tft_fight.clone(), Hotkey::TftFight));
+        if settings.tft_key_marks {
+            wanted.push(("D".into(), Hotkey::TftReroll));
+            wanted.push(("F".into(), Hotkey::TftBuyXp));
+        }
+    }
+    if (in_match && !in_tft) || state.replay.lock().unwrap().showing {
         wanted.push((settings.hotkeys.replay_fullscreen, Hotkey::ReplayFullscreen));
         wanted.push((settings.hotkeys.replay_close, Hotkey::ReplayClose));
     }
@@ -364,9 +390,15 @@ pub fn register_hotkeys(_app: &AppHandle, state: &AppState) -> Result<(), String
 /// Act on a hotkey going down (`pressed`) or up.
 fn on_hotkey(app: &AppHandle, text: &str, action: Hotkey, pressed: bool) {
     let state = app.state::<AppState>();
-    log(&state.base_dir, &format!("hotkey {text} {} ({})", if pressed { "pressed" } else { "released" }, action.name()));
+    // D and F are pressed all game long; they are not logged.
+    if !matches!(action, Hotkey::TftReroll | Hotkey::TftBuyXp) {
+        log(&state.base_dir, &format!("hotkey {text} {} ({})", if pressed { "pressed" } else { "released" }, action.name()));
+    }
     match action {
         Hotkey::Mark if pressed => state.send(Command::Mark),
+        Hotkey::TftFight if pressed => state.send(Command::MarkAs("Fight".into())),
+        Hotkey::TftReroll if pressed => state.send(Command::TftKey(engine::tft_marks::TftKey::Reroll)),
+        Hotkey::TftBuyXp if pressed => state.send(Command::TftKey(engine::tft_marks::TftKey::BuyXp)),
         Hotkey::Ranks => state.send(Command::HoldRanks(pressed)),
         Hotkey::ReplayFullscreen if pressed => replay_window::fullscreen_or_replay_last(app, &current_settings(&state)),
         Hotkey::ReplayClose if pressed => replay_window::hide(app),

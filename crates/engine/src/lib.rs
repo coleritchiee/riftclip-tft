@@ -16,10 +16,11 @@ mod naming;
 pub mod overlay;
 pub mod post;
 mod session;
+pub mod tft_marks;
 
 pub mod real;
 pub mod replay;
 pub mod runner;
 
 pub use post::{PostJob, PostReport};
-pub use session::{ActiveRecording, Engine, Notice, RecorderBackend, Status, Stopped};
+pub use session::{ActiveRecording, Engine, Notice, RecorderBackend, Status, Stopped, TFT_MODE};

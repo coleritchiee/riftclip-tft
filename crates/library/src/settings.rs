@@ -90,6 +90,8 @@ pub struct Hotkeys {
     pub replay_fullscreen: String,
     /// Close a showing replay.
     pub replay_close: String,
+    /// In Teamfight Tactics: mark a fight.
+    pub tft_fight: String,
 }
 
 impl Default for Hotkeys {
@@ -100,6 +102,7 @@ impl Default for Hotkeys {
             toggle_gold: "F8".into(),
             replay_fullscreen: "F10".into(),
             replay_close: "F11".into(),
+            tft_fight: "F6".into(),
         }
     }
 }
@@ -159,6 +162,9 @@ pub struct AppSettings {
     pub hotkeys: Hotkeys,
     pub overlay: OverlaySettings,
     pub replay: ReplaySettings,
+    /// In Teamfight Tactics, mark roll-downs (bursts of D presses) and XP
+    /// buys (F pressed more than once in a row) on the timeline.
+    pub tft_key_marks: bool,
 }
 
 impl Default for AppSettings {
@@ -181,6 +187,7 @@ impl Default for AppSettings {
             hotkeys: Hotkeys::default(),
             overlay: OverlaySettings::default(),
             replay: ReplaySettings::default(),
+            tft_key_marks: true,
         }
     }
 }
@@ -212,7 +219,7 @@ impl AppSettings {
     /// The first hotkey used for two things, if any.
     pub fn duplicate_hotkey(&self) -> Option<String> {
         let h = &self.hotkeys;
-        let keys = [&h.mark, &h.show_ranks, &h.replay_fullscreen, &h.replay_close];
+        let keys = [&h.mark, &h.show_ranks, &h.replay_fullscreen, &h.replay_close, &h.tft_fight];
         for (i, a) in keys.iter().enumerate() {
             if keys[i + 1..].iter().any(|b| b.trim().eq_ignore_ascii_case(a.trim())) {
                 return Some(a.to_string());

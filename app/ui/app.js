@@ -483,7 +483,8 @@ async function loadMatches() {
 }
 
 /** A match's title: its champion, or what it is when that is unknown. */
-const matchName = (m) => m.champion || (m.game_mode === "OUTPLAYED" ? "Outplayed" : "Unknown");
+const isTft = (m) => m.game_mode === "TFT";
+const matchName = (m) => isTft(m) ? "Teamfight Tactics" : m.champion || (m.game_mode === "OUTPLAYED" ? "Outplayed" : "Unknown");
 
 /** Which account a match was played on: the Riot ID's name part (older
  * matches may only have the in-game name), case-insensitive. */
@@ -511,7 +512,7 @@ function matchRow(m, withDate) {
     av,
     h("div", { class: "who" }, h("b", {}, matchName(m)), h("span", {}, live ? "Playing now" : [time, m.queue].filter(Boolean).join(" · "))),
     h("div", { class: "r num" },
-      h("div", {}, `${m.kills}/${m.deaths}/${m.assists}`),
+      h("div", {}, isTft(m) ? "TFT" : `${m.kills}/${m.deaths}/${m.assists}`),
       h("div", { class: win ? "up" : loss ? "down" : "dim" }, win ? "▲ W" : loss ? "▼ L" : "–")));
 }
 
@@ -1943,6 +1944,9 @@ function renderSettings(info) {
       field("Keep full recordings of the last … matches", "Older full recordings are deleted; their clips, moments and players stay. 0 keeps every recording.", num("s-keep", s.keep_recent_recordings, 0, 1000)),
       field("Also delete full recordings after (days)", "0 turns this off.", num("s-days", s.retention_days, 0, 3650)),
       field("Also keep at most (GB) of full recordings", "0 means no limit. The oldest go first.", num("s-gb", s.max_recordings_gb, 0, 100000))),
+    card("Teamfight Tactics",
+      field("Mark a fight", "During a TFT game. Riftclip records TFT without reading anything from the game, so fights are marked by hand.", h("input", { type: "text", id: "s-tft-fight", value: s.hotkeys.tft_fight })),
+      field("Mark roll-downs and XP buys", "From your own D and F presses (TFT's default reroll and buy-XP keys), watched without taking them: three or more rerolls in a row mark a roll-down, F more than once in a row marks an XP buy. Clicking the shop's buttons is not seen.", check("s-tft-keys", s.tft_key_marks))),
     card("Hotkey and tools",
       field("Mark a moment while playing", "Adds a marker to the timeline. Examples: F9, Ctrl+F8, Alt+M.", h("input", { type: "text", id: "s-mark", value: s.hotkeys.mark })),
       field("ffmpeg location", info.ffmpeg_found ? "ffmpeg was found. Leave empty to find it automatically." : "ffmpeg was NOT found: recordings cannot be finalized or cut. Install it or enter the path to ffmpeg.exe.",
@@ -1968,6 +1972,8 @@ $("settings-form").addEventListener("submit", async (e) => {
   s.hotkeys = { ...s.hotkeys, mark: $("s-mark").value.trim() || "F9",
     replay_fullscreen: $("s-replay-full").value.trim() || "F10", replay_close: $("s-replay-close").value.trim() || "F11" };
   s.hotkeys.show_ranks = $("s-ov-ranks-key").value.trim() || "F7";
+  s.hotkeys.tft_fight = $("s-tft-fight").value.trim() || "F6";
+  s.tft_key_marks = $("s-tft-keys").checked;
   s.overlay = { ...s.overlay, ranks_enabled: $("s-ov-ranks").checked, gold_enabled: $("s-ov-gold").checked, scale: n("s-ov-scale"),
     scoreboard: { x: n("s-sb-x") / 100, first_row: n("s-sb-first") / 100, row_step: n("s-sb-step") / 100, total_y: n("s-sb-total") / 100 } };
   s.replay = { ...s.replay, enabled: $("s-replay").checked, length_secs: n("s-replay-len"), corner: $("s-replay-corner").value, size_pct: n("s-replay-size") };

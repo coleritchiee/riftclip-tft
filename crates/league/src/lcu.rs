@@ -119,8 +119,30 @@ pub struct GameflowSession {
     pub phase: String,
     pub queue_id: i64,
     pub queue_description: String,
+    /// The queue's game mode, e.g. "CLASSIC", "ARAM", "TFT".
+    pub game_mode: String,
     pub game_id: i64,
     pub players: Vec<SessionPlayer>,
+}
+
+impl GameflowSession {
+    /// Whether this is a Teamfight Tactics game.
+    pub fn is_tft(&self) -> bool {
+        is_tft(&self.game_mode, self.queue_id)
+    }
+
+    /// Whether the client has said which game this is.
+    pub fn knows_game(&self) -> bool {
+        !self.game_mode.is_empty() || self.queue_id != 0
+    }
+}
+
+/// Teamfight Tactics queues (normal, ranked, Hyper Roll, Double Up).
+const TFT_QUEUES: [i64; 4] = [1090, 1100, 1130, 1160];
+
+/// Whether a game mode or queue is Teamfight Tactics.
+pub fn is_tft(game_mode: &str, queue_id: i64) -> bool {
+    game_mode.eq_ignore_ascii_case("TFT") || TFT_QUEUES.contains(&queue_id)
 }
 
 pub fn parse_gameflow_session(v: &Value) -> GameflowSession {
@@ -177,6 +199,7 @@ pub fn parse_gameflow_session(v: &Value) -> GameflowSession {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string(),
+        game_mode: v.pointer("/gameData/queue/gameMode").and_then(Value::as_str).unwrap_or("").to_string(),
         game_id: v.pointer("/gameData/gameId").and_then(Value::as_i64).unwrap_or(0),
         players,
     }
@@ -332,6 +355,10 @@ pub fn queue_name(queue_id: i64) -> &'static str {
         480 | 490 => "Quickplay",
         700 => "Clash",
         1700 => "Arena",
+        1090 => "TFT Normal",
+        1100 => "TFT Ranked",
+        1130 => "TFT Hyper Roll",
+        1160 => "TFT Double Up",
         0 => "Custom",
         _ => "Other",
     }
@@ -385,9 +412,24 @@ mod tests {
         let s = parse_gameflow_session(&v);
         assert_eq!(s.phase, "InProgress");
         assert_eq!((s.queue_id, s.game_id), (420, 77));
+        assert!(!s.is_tft());
         assert_eq!(s.players.len(), 2);
         assert_eq!(s.players[1], SessionPlayer { puuid: "b".into(), champion_id: 238, team: 2 });
         assert_eq!(parse_gameflow_session(&json!({})), GameflowSession::default());
+        assert!(!GameflowSession::default().knows_game());
+    }
+
+    #[test]
+    fn tft_games() {
+        let v = json!({"phase": "InProgress", "gameData": {"queue": {"id": 1100, "gameMode": "TFT", "description": "Ranked Teamfight Tactics"}}});
+        let s = parse_gameflow_session(&v);
+        assert!(s.is_tft() && s.knows_game());
+        assert_eq!(s.game_mode, "TFT");
+        // A new TFT queue is still known by its game mode, and a known queue without one.
+        assert!(is_tft("TFT", 6110));
+        assert!(is_tft("", 1160));
+        assert!(!is_tft("CLASSIC", 420));
+        assert_eq!(queue_name(1100), "TFT Ranked");
     }
 
     #[test]

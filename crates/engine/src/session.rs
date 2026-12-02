@@ -85,6 +85,8 @@ struct Session {
     resumed_at_game_time: Option<f64>,
     /// Added to the game's event ids in a rejoined part (they may start over).
     id_shift: i64,
+    /// A Teamfight Tactics game: tracked without reading the game.
+    tft: bool,
 }
 
 impl Session {
@@ -96,6 +98,9 @@ impl Session {
 
 /// A game rejoined within this long of the previous part ending continues it.
 const REJOIN_WINDOW_SECS: i64 = 30 * 60;
+
+/// The game mode stored for Teamfight Tactics matches (as the client names it).
+pub const TFT_MODE: &str = "TFT";
 
 /// How long to keep recording after the game reports its end (nexus explosion).
 const END_GRACE_SECS: f64 = 8.0;
@@ -346,8 +351,90 @@ impl Engine {
             offset,
             resumed_at_game_time: rejoined.is_some().then_some(data.game_data.game_time),
             id_shift,
+            tft: false,
         });
         Ok(())
+    }
+
+    /// Advance the engine in a Teamfight Tactics game, which is never read:
+    /// the match runs from the game process starting to it closing (or the
+    /// recorded window going away). Call about once a second.
+    pub fn tick_tft(&mut self, game_running: bool, now_unix: i64) -> Vec<Notice> {
+        let mut notices = Vec::new();
+        if !game_running {
+            self.await_exit = false;
+        }
+        if self.session.is_none() && game_running && !self.await_exit {
+            if let Err(e) = self.begin_tft(now_unix, &mut notices) {
+                notices.push(Notice::Error(format!("could not start tracking the match: {e}")));
+            }
+        }
+        if let Some(session) = self.session.as_ref() {
+            if !game_running || !session.recording.is_running() {
+                self.await_exit = game_running;
+                match self.finish(now_unix) {
+                    Ok(job) => notices.push(Notice::MatchFinished(job)),
+                    Err(e) => notices.push(Notice::Error(format!("could not finish the match: {e}"))),
+                }
+            }
+        }
+        notices
+    }
+
+    fn begin_tft(&mut self, now_unix: i64, notices: &mut Vec<Notice>) -> library::Result<()> {
+        let stem = format!("{}_tft", timestamp(now_unix));
+        let mut raw_path = None;
+        let mut recording: Box<dyn ActiveRecording> = Box::new(NoRecording(Instant::now()));
+        if self.settings.record_enabled {
+            let dir = matches_dir(&self.base_dir);
+            let path = dir.join(format!("{stem}.rec.mp4"));
+            let started = std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("create {}: {e}", dir.display()))
+                .and_then(|_| self.backend.start(&path, &self.settings));
+            match started {
+                Ok(r) => {
+                    recording = r;
+                    raw_path = Some(path);
+                }
+                Err(e) => notices.push(Notice::RecordingFailed(e)),
+            }
+        }
+        let match_id = self.lib.insert_match(&NewMatch {
+            started_at: now_unix,
+            champion: TFT_MODE.into(),
+            game_mode: TFT_MODE.into(),
+            recording_path: raw_path.as_deref().map(path_string),
+        })?;
+        self.store_client_info(match_id)?;
+        notices.push(Notice::MatchStarted { match_id, champion: TFT_MODE.into(), recording: raw_path.is_some() });
+        self.session = Some(Session {
+            match_id,
+            started_at: now_unix,
+            stem,
+            recording,
+            raw_path,
+            timemap: TimeMap::new(),
+            tracker: EventTracker::new(),
+            last_data: AllGameData::default(),
+            result: "",
+            game_end_at: None,
+            last_gold_at: None,
+            offset: 0.0,
+            resumed_at_game_time: None,
+            id_shift: 0,
+            tft: true,
+        });
+        Ok(())
+    }
+
+    /// Seconds into the current match's recording, if a match is tracked.
+    pub fn match_time(&self) -> Option<f64> {
+        self.session.as_ref().map(Session::now)
+    }
+
+    /// Whether the match being tracked is a Teamfight Tactics game.
+    pub fn in_tft(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.tft)
     }
 
     fn ingest(lib: &Library, s: &mut Session, data: &AllGameData, notices: &mut Vec<Notice>) -> library::Result<()> {
@@ -395,9 +482,16 @@ impl Engine {
     /// Add a manual marker at the current moment. Returns its recording time,
     /// or `None` when no match is being tracked.
     pub fn mark(&mut self) -> Option<f64> {
+        self.mark_as("Manual mark", None)
+    }
+
+    /// Add a marker with this text, now or at an earlier recording time.
+    /// Returns its recording time, or `None` when no match is being tracked.
+    pub fn mark_as(&mut self, detail: &str, at: Option<f64>) -> Option<f64> {
         let s = self.session.as_ref()?;
-        let rec_time = s.now();
-        let game_time = s.last_data.game_data.game_time;
+        let now = s.now();
+        let rec_time = at.unwrap_or(now).clamp(s.offset, now);
+        let game_time = if s.tft { rec_time } else { s.last_data.game_data.game_time };
         self.lib
             .insert_event(
                 s.match_id,
@@ -407,7 +501,7 @@ impl Engine {
                     involvement: Involvement::None,
                     rec_time,
                     game_time,
-                    detail: "Manual mark".into(),
+                    detail: detail.into(),
                 },
             )
             .ok()?;

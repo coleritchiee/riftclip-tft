@@ -79,6 +79,32 @@ matches played from this version on, in games with opponents.
 - **Settings:** the heading font (Inter by default, 15 others bundled under the SIL Open Font License), recording quality, which moments become automatic clips and their padding, how many full recordings are kept, and the hotkeys.
 - **Storage:** full recordings of only the **3 most recent matches** are kept (changeable in Settings). Clips are never deleted, and older matches keep their timeline and players.
 
+## Teamfight Tactics
+
+Riftclip records TFT games **without reading anything from the game**. Before it touches the
+in-game API it asks the League client which game is starting. In a TFT game it never calls the
+in-game API: the match is recorded from the game starting to it closing, with no overlay and no
+instant replays. Marks on its timeline come from you:
+
+- **F6** (Settings > Teamfight Tactics) marks a fight; **F9** still adds a plain mark.
+- Roll-downs and XP buys are marked from your own **D** and **F** presses, watched without taking
+  them: three or more rerolls in a row mark a roll-down, F more than once in a row marks an XP buy.
+  Clicking the shop's buttons is not seen. Turn this off in Settings > Teamfight Tactics.
+
+**TFT lines** (in the library window) ranks the current set's comps from
+[tftflow.com](https://tftflow.com/) against what you enter by hand: components (click adds,
+right-click removes), completed items, artifacts and emblems, units and augments. Each line shows
+why it scored: items your components make for it, components left over and what they go toward,
+units you hold on its board, and augments or items that raise its tier (tftflow's own conditions,
+up to its maximum tier). Opened, it shows its carries' best-in-slot builds, core and good items,
+component priority and final board. A comp that needs a hero augment you do not have goes last.
+**New game** clears your picks. Comps are downloaded at most once a day into the data folder
+(`tftflow`); **Refresh comps** downloads them again. To try the ranking from a terminal:
+
+```
+cargo run -p tft --example tft_lines -- out DA_Component_RecurveBow DA_Component_NeedlesslyLargeRod
+```
+
 ## Importing from Outplayed
 
 Settings > Import from Outplayed finds every League clip Outplayed saved through Outplayed's own
