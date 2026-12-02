@@ -13,4 +13,7 @@ client = ["dep:reqwest"]
 serde.workspace = true
 serde_json.workspace = true
 scraper = "0.24"
-reqwest = { version = "0.13", optional = true, default-features = false, features = ["blocking", "native-tls"] }
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["blocking", "native-tls", "form"] }
+
+[dev-dependencies]
+tempfile = "3"

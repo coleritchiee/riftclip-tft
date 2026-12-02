@@ -125,6 +125,19 @@ instant replays. Marks on its timeline come from you:
   item, trait, augment or the items on a unit, with frequency, average place and **delta**
   (average place minus the filtered boards'; negative is better). Kept in `tftflow/explorer.json`.
 
+- **Units:** every unit's category (below), changeable; changes apply everywhere and are kept with
+  the package edits.
+- **Streamers:** track top players by Riot ID (and Twitch channel). Their games come from Riot's
+  API (every board of those matches also goes into the Explorer). **Read a video** (a VOD you
+  saved, or one of your own TFT recordings): Riftclip samples it every few seconds with ffmpeg,
+  reads the stage and the trait panel with Windows' text recognition, splits it into games and
+  works out each game's opener (the fullest stage-2 board, matched to tftflow's openers), what it
+  was in stage 3 and what it ended as, with the placement from the player's Riot match when the
+  video's start time is known. **Openers and what they became** sums it up across videos. With
+  your own Twitch application (Settings), a player's VODs are listed with their games placed in
+  them, to open at a game or to fill in a video's start; Twitch's API lists VODs but does not
+  hand out the video, so videos are read from files you provide. Kept in `tftflow/streamers.json`.
+
 Hovering any unit shows its card: cost, role, traits, stats, ability, how to unlock it (for
 unlockable units, which every unit picker includes), the comps using it and its best items, and
 its category: a **healing** or **shielding** tank, or a carry dealing **consistent**, **burst** or

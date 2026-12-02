@@ -1956,7 +1956,13 @@ function renderSettings(info) {
           h("label", {}, l, " ", num("s-shop-" + k, ((s.tft_shop || {})[k] * 100).toFixed(2), 0, 100, 0.01))))),
       field("Riot API key", "From developer.riotgames.com, for your TFT match history and the Explorer (as tactics.tools does). A development key expires after 24 hours; a personal API key does not. Kept only in Riftclip's database on this computer.", h("input", { type: "password", id: "s-riot-key", value: s.riot_api_key || "", placeholder: "RGAPI-…", autocomplete: "off" })),
       field("Your Riot ID", null, h("input", { type: "text", id: "s-riot-id", value: s.riot_id || "", placeholder: "Name#TAG" })),
-      field("Server", null, h("select", { id: "s-riot-platform" }, ["NA1", "EUW1", "EUN1", "KR", "JP1", "BR1", "LA1", "LA2", "OC1", "TR1", "RU", "ME1", "PH2", "SG2", "TH2", "TW2", "VN2"].map((p) => h("option", { value: p, selected: (s.riot_platform || "NA1") === p }, p))))),
+      field("Server", null, h("select", { id: "s-riot-platform" }, ["NA1", "EUW1", "EUN1", "KR", "JP1", "BR1", "LA1", "LA2", "OC1", "TR1", "RU", "ME1", "PH2", "SG2", "TH2", "TW2", "VN2"].map((p) => h("option", { value: p, selected: (s.riot_platform || "NA1") === p }, p)))),
+      field("Twitch client id", "From your own application at dev.twitch.tv (Streamers: finding players' VODs with Twitch's official API).", h("input", { type: "text", id: "s-twitch-id", value: s.twitch_client_id || "", autocomplete: "off" })),
+      field("Twitch client secret", null, h("input", { type: "password", id: "s-twitch-secret", value: s.twitch_client_secret || "", autocomplete: "off" })),
+      h("div", { class: "field stack" },
+        h("label", { class: "name" }, "Video layout (% of the picture)", h("span", { class: "hint" }, "Where a VOD shows the stage label and the trait panel (left, top, width, height). The defaults fit a game that fills the picture; a streamer's layout with a camera or a smaller game needs others.")),
+        [["stage", "Stage"], ["traits", "Traits"]].map(([k, l]) => h("span", { class: "shop-nums" }, h("b", { class: "small", style: "width:48px" }, l),
+          [0, 1, 2, 3].map((i) => h("label", {}, ["left", "top", "width", "height"][i], " ", num(`s-vod-${k}-${i}`, (((s["tft_vod_" + k] || [])[i] || 0) * 100).toFixed(1), 0, 100, 0.1))))))),
     card("Hotkey and tools",
       field("Mark a moment while playing", "Adds a marker to the timeline. Examples: F9, Ctrl+F8, Alt+M.", h("input", { type: "text", id: "s-mark", value: s.hotkeys.mark })),
       field("ffmpeg location", info.ffmpeg_found ? "ffmpeg was found. Leave empty to find it automatically." : "ffmpeg was NOT found: recordings cannot be finalized or cut. Install it or enter the path to ffmpeg.exe.",
@@ -1987,6 +1993,10 @@ $("settings-form").addEventListener("submit", async (e) => {
   s.riot_api_key = $("s-riot-key").value.trim();
   s.tft_shop_highlight = $("s-shop").checked;
   s.tft_shop_outline = $("s-shop-outline").checked;
+  s.twitch_client_id = $("s-twitch-id").value.trim();
+  s.twitch_client_secret = $("s-twitch-secret").value.trim();
+  s.tft_vod_stage = [0, 1, 2, 3].map((i) => Number($(`s-vod-stage-${i}`).value) / 100);
+  s.tft_vod_traits = [0, 1, 2, 3].map((i) => Number($(`s-vod-traits-${i}`).value) / 100);
   s.tft_shop = Object.fromEntries(["x", "y", "step", "width", "height"].map((k) => [k, Number($("s-shop-" + k).value) / 100]));
   s.riot_id = $("s-riot-id").value.trim();
   s.riot_platform = $("s-riot-platform").value;

@@ -11,13 +11,17 @@ pub mod model;
 pub mod packages;
 pub mod rank;
 pub mod shop;
+pub mod streamers;
 pub mod tftflow;
 pub mod units;
+pub mod vod;
 
 #[cfg(feature = "client")]
 pub mod fetch;
 #[cfg(feature = "client")]
 pub mod riot;
+#[cfg(feature = "client")]
+pub mod twitch;
 
 pub use model::{
     Augment, BoardSlot, Build, Carry, Comp, ComponentRow, Condition, ConditionEntry, ConditionGroup,

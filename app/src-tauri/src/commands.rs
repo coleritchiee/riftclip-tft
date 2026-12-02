@@ -354,7 +354,7 @@ pub fn opgg_links(state: State<AppState>, match_id: i64) -> Result<OpggLinks, St
 }
 
 /// Sites the window may open links to.
-const LINK_SITES: [&str; 5] = ["https://www.op.gg/", "https://op.gg/", "https://www.onetricks.gg/", "https://summonerselect.com/", "https://tftflow.com/"];
+const LINK_SITES: [&str; 6] = ["https://www.op.gg/", "https://op.gg/", "https://www.onetricks.gg/", "https://summonerselect.com/", "https://tftflow.com/", "https://www.twitch.tv/"];
 
 /// Open a link in the default browser. Only links to the sites in `LINK_SITES` are accepted.
 #[tauri::command]
@@ -1070,4 +1070,222 @@ pub fn tft_collect_stop(state: State<AppState>) {
 pub fn tft_pool_clear(state: State<AppState>) -> Result<(), String> {
     with_pool(&state, |p| p.clear());
     save_pool(&state)
+}
+
+// ---------------------------------------------------------------- TFT streamers
+
+fn streamers_file(state: &AppState) -> std::path::PathBuf {
+    tft_dir(state).join("streamers.json")
+}
+
+fn read_streamers(state: &AppState) -> tft::streamers::Store {
+    std::fs::read_to_string(streamers_file(state)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn write_streamers(state: &AppState, store: &tft::streamers::Store) -> Result<(), String> {
+    std::fs::create_dir_all(tft_dir(state)).map_err(|e| e.to_string())?;
+    let file = streamers_file(state);
+    let tmp = file.with_extension("part");
+    let text = serde_json::to_string(store).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct PlayerView {
+    tracked: tft::streamers::Tracked,
+    games: usize,
+    stats: tft::history::Stats,
+    /// Most recent games first.
+    recent: Vec<tft::history::TftGame>,
+}
+
+#[derive(Serialize)]
+pub struct RecordingRef {
+    match_id: i64,
+    path: String,
+    started_at: i64,
+}
+
+#[derive(Serialize)]
+pub struct StreamersView {
+    players: Vec<PlayerView>,
+    openers: Vec<tft::streamers::OpenerRow>,
+    vods: Vec<tft::streamers::VodRecord>,
+    /// Riftclip's own TFT recordings, to analyse the same way.
+    recordings: Vec<RecordingRef>,
+    analyzing: bool,
+}
+
+/// Tracked players with their stats, what their openers turn into, the
+/// analysed VODs and the player's own TFT recordings.
+#[tauri::command(async)]
+pub fn tft_streamers(state: State<AppState>) -> StreamersView {
+    let store = read_streamers(&state);
+    let data = tft_dataset(&state).unwrap_or_default();
+    let players = store
+        .tracked
+        .iter()
+        .map(|t| {
+            let mut games = store.games.get(&t.riot_id).cloned().unwrap_or_default();
+            games.iter_mut().for_each(|g| tft::history::resolve(g, &data));
+            PlayerView { tracked: t.clone(), games: games.len(), stats: tft::history::stats(&games, &data), recent: games.into_iter().take(12).collect() }
+        })
+        .collect();
+    let recordings = lib(&state)
+        .and_then(|l| l.list_matches().map_err(|e| e.to_string()))
+        .map(|m| m.into_iter().map(|m| m.row).filter(|m| m.game_mode == engine::TFT_MODE).filter_map(|m| Some(RecordingRef { match_id: m.id, path: m.recording_path?, started_at: m.started_at })).collect())
+        .unwrap_or_default();
+    StreamersView {
+        openers: tft::streamers::opener_stats(&store.vods, &data),
+        players,
+        vods: store.vods,
+        recordings,
+        analyzing: state.tft_vod_running.load(std::sync::atomic::Ordering::SeqCst),
+    }
+}
+
+#[tauri::command]
+pub fn tft_streamers_set_tracked(state: State<AppState>, tracked: Vec<tft::streamers::Tracked>) -> Result<(), String> {
+    let mut store = read_streamers(&state);
+    store.tracked = tracked.into_iter().filter(|t| t.riot_id.contains('#')).collect();
+    write_streamers(&state, &store)
+}
+
+/// A tracked player's recent games from Riot's API. Every board of those
+/// matches also goes into the Explorer. Returns how many games were new.
+#[tauri::command(async)]
+pub fn tft_streamer_sync(state: State<AppState>, riot_id: String) -> Result<usize, String> {
+    let settings = crate::current_settings(&state);
+    let api = tft::riot::RiotApi::new(&settings.riot_api_key).map_err(|_| "Set your Riot API key in Settings > Teamfight Tactics first.".to_string())?;
+    let mut store = read_streamers(&state);
+    let platform = store.tracked.iter().find(|t| t.riot_id == riot_id).map(|t| t.platform.clone()).filter(|p| !p.is_empty()).unwrap_or(settings.riot_platform.clone());
+    let puuid = api.puuid_for(&riot_id, &platform)?;
+    let known: std::collections::BTreeSet<String> = store.games.get(&riot_id).map(|g| g.iter().map(|g| g.id.clone()).collect()).unwrap_or_default();
+    let data = tft_dataset(&state).unwrap_or_default();
+    let mut mine = Vec::new();
+    for id in api.match_ids(&puuid, &platform, 20)?.into_iter().filter(|id| !known.contains(id)) {
+        let m = api.match_data(&id, &platform)?;
+        mine.extend(tft::history::parse_history(&m, &puuid));
+        let mut boards = tft::history::parse_all(&m);
+        boards.iter_mut().for_each(|g| tft::history::resolve(g, &data));
+        with_pool(&state, |p| tft::explorer::add_matches(p, boards));
+    }
+    let _ = save_pool(&state);
+    let added = tft::history::merge(store.games.entry(riot_id.clone()).or_default(), mine);
+    // Analysed VODs of the player find their matches now.
+    let games = store.games.get(&riot_id).cloned().unwrap_or_default();
+    for r in store.vods.iter_mut().filter(|r| r.player == riot_id) {
+        tft::streamers::link_matches(r, &games, &data);
+    }
+    write_streamers(&state, &store)?;
+    Ok(added)
+}
+
+/// Reads video frames with Windows' text recognition.
+struct FrameOcr(recorder::screen_text::ScreenText);
+
+impl tft::vod::Ocr for FrameOcr {
+    fn text(&mut self, bgra: &[u8], width: u32, height: u32) -> Result<String, String> {
+        self.0.read_pixels(bgra, width, height).map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct VodProgress {
+    done: f64,
+    total: f64,
+    finished: bool,
+    games: usize,
+    error: Option<String>,
+}
+
+/// Read a video (a VOD file or a recording) in the background: its games,
+/// openers and what they became. `player` is whose games they are (Riot ID)
+/// and `started_at` when the video starts (unix seconds), to find the Riot
+/// matches. Progress is sent as `tft-vod`.
+#[tauri::command]
+pub fn tft_vod_analyze(app: AppHandle, state: State<AppState>, path: String, player: String, started_at: Option<i64>, every: f64) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    let file = std::path::PathBuf::from(path.trim().trim_matches('"'));
+    if !file.is_file() {
+        return Err(format!("{} is not a file", file.display()));
+    }
+    if state.tft_vod_running.swap(true, Ordering::SeqCst) {
+        return Err("A video is already being read.".into());
+    }
+    state.tft_vod_stop.store(false, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let settings = crate::current_settings(&state);
+        let send = |p: VodProgress| {
+            let _ = app.emit("tft-vod", p);
+        };
+        let result = (|| -> Result<usize, String> {
+            let ffmpeg = Ffmpeg::locate(settings.ffmpeg_path.as_deref());
+            if !ffmpeg.is_available() {
+                return Err("ffmpeg was not found (Settings > Hotkey and tools).".into());
+            }
+            let data = tft_dataset(&state).ok_or("Open TFT lines once so the comps are loaded.")?;
+            let mut ocr = FrameOcr(recorder::screen_text::ScreenText::new().map_err(|e| format!("text recognition is not available: {e}"))?);
+            let r = |a: [f32; 4]| (a[0], a[1], a[2], a[3]);
+            let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits) };
+            let mut last = std::time::Instant::now();
+            let obs = tft::vod::analyze(ffmpeg.path(), &file, every, &layout, &mut ocr, &data, &mut |done, total| {
+                if last.elapsed().as_millis() > 400 {
+                    last = std::time::Instant::now();
+                    send(VodProgress { done, total, finished: false, games: 0, error: None });
+                }
+                !state.tft_vod_stop.load(Ordering::SeqCst)
+            })?;
+            let edits = read_tft_edits(&state);
+            let analysis = tft::packages::analyze(&data, &edits);
+            let games: Vec<tft::streamers::VodGame> = tft::streamers::split_games(&obs).iter().map(|g| tft::streamers::summarize(g, &data, Some(&analysis))).collect();
+            let n = games.len();
+            let mut store = read_streamers(&state);
+            let mut record = tft::streamers::VodRecord { player: player.trim().to_string(), source: file.display().to_string(), started_at, analyzed_at: now_unix(), games };
+            if let Some(matches) = store.games.get(&record.player) {
+                tft::streamers::link_matches(&mut record, matches, &data);
+            } else if record.player == settings.riot_id {
+                tft::streamers::link_matches(&mut record, &read_tft_history(&state), &data);
+            }
+            store.vods.retain(|v| v.source != record.source);
+            store.vods.insert(0, record);
+            write_streamers(&state, &store)?;
+            Ok(n)
+        })();
+        state.tft_vod_running.store(false, Ordering::SeqCst);
+        match result {
+            Ok(games) => send(VodProgress { done: 1.0, total: 1.0, finished: true, games, error: None }),
+            Err(e) => send(VodProgress { done: 0.0, total: 0.0, finished: true, games: 0, error: Some(e) }),
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tft_vod_stop(state: State<AppState>) {
+    state.tft_vod_stop.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn tft_vod_delete(state: State<AppState>, source: String) -> Result<(), String> {
+    let mut store = read_streamers(&state);
+    store.vods.retain(|v| v.source != source);
+    write_streamers(&state, &store)
+}
+
+/// A tracked player's Twitch VODs (Twitch's official API), with their games
+/// placed inside them.
+#[tauri::command(async)]
+pub fn tft_twitch_vods(state: State<AppState>, riot_id: String) -> Result<Vec<tft::twitch::Vod>, String> {
+    let settings = crate::current_settings(&state);
+    let store = read_streamers(&state);
+    let tracked = store.tracked.iter().find(|t| t.riot_id == riot_id).ok_or("Not a tracked player.")?;
+    if tracked.twitch.trim().is_empty() {
+        return Err("Add the player's Twitch channel first.".into());
+    }
+    let twitch = tft::twitch::Twitch::new(&settings.twitch_client_id, &settings.twitch_client_secret)?;
+    let mut vods = twitch.vods(&tracked.twitch)?;
+    tft::twitch::place_games(&mut vods, store.games.get(&riot_id).map(Vec::as_slice).unwrap_or_default());
+    Ok(vods)
 }

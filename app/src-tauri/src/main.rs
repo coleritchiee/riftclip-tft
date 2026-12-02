@@ -63,6 +63,9 @@ pub struct AppState {
     /// The Explorer's collector is running; set `tft_collect_stop` to stop it.
     pub tft_collecting: std::sync::atomic::AtomicBool,
     pub tft_collect_stop: std::sync::atomic::AtomicBool,
+    /// A video is being read for the Streamers page; set the stop flag to stop it.
+    pub tft_vod_running: std::sync::atomic::AtomicBool,
+    pub tft_vod_stop: std::sync::atomic::AtomicBool,
     /// The TFT shop reader is running (cleared to stop it).
     pub tft_shop_reading: std::sync::atomic::AtomicBool,
     /// Icons for the Lines page are being downloaded.
@@ -496,6 +499,8 @@ fn main() {
         tft: Mutex::new(None),
         tft_images: std::sync::atomic::AtomicBool::new(false),
         tft_shop_reading: std::sync::atomic::AtomicBool::new(false),
+        tft_vod_running: std::sync::atomic::AtomicBool::new(false),
+        tft_vod_stop: std::sync::atomic::AtomicBool::new(false),
         tft_pool: Mutex::new(None),
         tft_collecting: std::sync::atomic::AtomicBool::new(false),
         tft_collect_stop: std::sync::atomic::AtomicBool::new(false),
@@ -566,6 +571,13 @@ fn main() {
             commands::tft_collect,
             commands::tft_collect_stop,
             commands::tft_pool_clear,
+            commands::tft_streamers,
+            commands::tft_streamers_set_tracked,
+            commands::tft_streamer_sync,
+            commands::tft_vod_analyze,
+            commands::tft_vod_stop,
+            commands::tft_vod_delete,
+            commands::tft_twitch_vods,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

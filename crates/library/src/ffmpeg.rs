@@ -215,6 +215,11 @@ impl Ffmpeg {
     }
 
     /// Whether the executable can be started at all.
+    /// The ffmpeg program used.
+    pub fn path(&self) -> &Path {
+        &self.exe
+    }
+
     pub fn is_available(&self) -> bool {
         self.command().arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     }

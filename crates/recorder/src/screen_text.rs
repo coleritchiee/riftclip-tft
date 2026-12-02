@@ -23,6 +23,10 @@ impl ScreenText {
     pub fn read(&self, _rects: &[Rect]) -> Result<Vec<String>> {
         Err(Error::Unsupported)
     }
+
+    pub fn read_pixels(&self, _bgra: &[u8], _width: u32, _height: u32) -> Result<String> {
+        Err(Error::Unsupported)
+    }
 }
 
 #[cfg(windows)]
@@ -50,6 +54,13 @@ impl ScreenText {
                 self.recognise(&pixels, width, height)
             })
             .collect()
+    }
+
+    /// The text in a picture (BGRA pixels), e.g. a frame cut out of a video.
+    pub fn read_pixels(&self, bgra: &[u8], width: u32, height: u32) -> Result<String> {
+        let mut px = bgra.to_vec();
+        dark_on_white(&mut px);
+        self.recognise(&px, width as i32, height as i32)
     }
 
     fn recognise(&self, bgra: &[u8], width: i32, height: i32) -> Result<String> {
@@ -112,8 +123,15 @@ fn grab((x, y, w, h): (i32, i32, i32, i32), scale: i32) -> Result<(Vec<u8>, i32,
             return Err(Error::Other("could not copy the screen".into()));
         }
     }
+    dark_on_white(&mut pixels);
+    Ok((pixels, ow, oh))
+}
+
+/// Bright text on a dark background becomes dark text on white, which the
+/// recogniser reads best.
+#[cfg(windows)]
+fn dark_on_white(pixels: &mut [u8]) {
     for px in pixels.chunks_exact_mut(4) {
-        // Bright text on a dark card becomes dark text on white.
         let light = px[0].max(px[1]).max(px[2]) as i32;
         let v = (255 - ((light - 70) * 2).clamp(0, 255)) as u8;
         px[0] = v;
@@ -121,5 +139,4 @@ fn grab((x, y, w, h): (i32, i32, i32, i32), scale: i32) -> Result<(Vec<u8>, i32,
         px[2] = v;
         px[3] = 255;
     }
-    Ok((pixels, ow, oh))
 }

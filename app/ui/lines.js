@@ -1233,6 +1233,157 @@ function unitsView() {
       })))));
 }
 
+// ---------------------------------------------------------------- streamers
+
+const st = { view: null, busy: false, progress: null, twitch: null, form: loadPref("tftVodForm", { path: "", player: "", started: "", every: 6 }), add: { riot_id: "", platform: "", twitch: "" }, open: {} };
+
+if (tauri.event) tauri.event.listen("tft-vod", (e) => {
+  st.progress = e.payload;
+  if (e.payload.finished) {
+    if (e.payload.error) fail(e.payload.error);
+    else toast(`Read ${e.payload.games} game${e.payload.games === 1 ? "" : "s"} from the video.`);
+    loadStreamers();
+  } else if (lines.view === "streamers") renderLines();
+}).catch(() => {});
+
+async function loadStreamers() {
+  try {
+    if (!state.settings) state.settings = await invoke("get_settings");
+    st.view = await invoke("tft_streamers");
+  } catch (e) { fail(e); }
+  if (lines.view === "streamers") renderLines();
+}
+
+async function setTracked(list) {
+  try { await invoke("tft_streamers_set_tracked", { tracked: list }); } catch (e) { fail(e); }
+  loadStreamers();
+}
+
+async function syncPlayer(id) {
+  st.busy = id; renderLines();
+  try { const n = await invoke("tft_streamer_sync", { riotId: id }); toast(`${id}: ${n} new game${n === 1 ? "" : "s"}.`); } catch (e) { fail(e); }
+  st.busy = false; loadStreamers();
+}
+
+async function twitchVods(id) {
+  st.busy = id; renderLines();
+  try { st.twitch = { player: id, vods: await invoke("tft_twitch_vods", { riotId: id }) }; } catch (e) { fail(e); }
+  st.busy = false; renderLines();
+}
+
+function traitList2(traits) {
+  return h("span", { class: "tft-traits" }, traits.slice(0, 4).map(([t, n]) => h("span", { class: "tft-trait" }, traitIco(t, "sm"), h("b", {}, n), traitName(t))));
+}
+
+function hms(sec) {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function localInput(unix) {
+  if (!unix) return "";
+  const d = new Date(unix * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function streamersView() {
+  const v = st.view;
+  if (!v) { loadStreamers(); return h("p", { class: "dim" }, "Loading…"); }
+  const tracked = v.players.map((p) => p.tracked);
+  const f = st.form;
+  const saveForm = () => savePref("tftVodForm", f);
+  const busy = v.analyzing || (st.progress && !st.progress.finished);
+  const me = state.settings && state.settings.riot_id;
+  const players = [...new Set([...(me ? [me] : []), ...tracked.map((t) => t.riot_id)])];
+
+  const playersCard = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Tracked players", h("span", { class: "r dim" }, "their games from Riot's API (your key); every board also goes into the Explorer")),
+    v.players.length ? h("table", { class: "tft-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Player"), h("th", {}, "Twitch"), h("th", {}, "Games"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Plays most"), h("th", {}, ""))),
+      h("tbody", {}, v.players.map((p) => h("tr", {},
+        h("td", {}, h("b", {}, p.tracked.riot_id), p.tracked.platform ? h("span", { class: "dim small" }, ` ${p.tracked.platform}`) : null),
+        h("td", { class: "dim" }, p.tracked.twitch || "–"),
+        h("td", { class: "num" }, p.games),
+        h("td", { class: "num" }, p.stats.overall.games ? p.stats.overall.avg_placement.toFixed(2) : "–"),
+        h("td", { class: "num" }, p.stats.overall.games ? pct(p.stats.overall.top4) : "–"),
+        h("td", {}, h("span", { class: "tft-held" }, p.stats.by_comp.filter(([c]) => c !== null && comp(c)).slice(0, 3).map(([c, sm]) => compChip(c, `×${sm.games}`)))),
+        h("td", { class: "acts" },
+          h("button", { class: "ghost", disabled: !!st.busy, onclick: () => syncPlayer(p.tracked.riot_id) }, st.busy === p.tracked.riot_id ? "…" : "Sync"),
+          p.tracked.twitch ? h("button", { class: "ghost", disabled: !!st.busy, onclick: () => twitchVods(p.tracked.riot_id) }, "VODs") : null,
+          h("button", { class: "ghost danger", onclick: () => setTracked(tracked.filter((t) => t.riot_id !== p.tracked.riot_id)) }, "Remove")))))) : h("p", { class: "dim" }, "No players yet: add top players and streamers by Riot ID."),
+    h("div", { class: "tft-entries-bar" },
+      h("input", { type: "text", placeholder: "Riot ID: Name#TAG", value: st.add.riot_id, oninput: (e) => { st.add.riot_id = e.target.value; } }),
+      h("select", { onchange: (e) => { st.add.platform = e.target.value; } }, h("option", { value: "" }, "My server"), ["NA1", "EUW1", "EUN1", "KR", "JP1", "BR1", "LA1", "LA2", "OC1", "TR1", "RU", "ME1", "PH2", "SG2", "TH2", "TW2", "VN2"].map((x) => h("option", { value: x, selected: st.add.platform === x }, x))),
+      h("input", { type: "text", placeholder: "Twitch channel (optional)", value: st.add.twitch, oninput: (e) => { st.add.twitch = e.target.value; } }),
+      h("button", { class: "primary", onclick: () => {
+        if (!st.add.riot_id.includes("#")) { toast("A Riot ID looks like Name#TAG.", true); return; }
+        const t = { riot_id: st.add.riot_id.trim(), platform: st.add.platform, twitch: st.add.twitch.trim() };
+        st.add = { riot_id: "", platform: "", twitch: "" };
+        setTracked([...tracked.filter((x) => x.riot_id !== t.riot_id), t]);
+      } }, "Add player")));
+
+  const twitchCard = st.twitch ? h("div", { class: "card tft-sec" },
+    h("h3", {}, `${st.twitch.player} on Twitch`, h("span", { class: "r" }, h("button", { class: "ghost", onclick: () => { st.twitch = null; renderLines(); } }, "Close"))),
+    h("p", { class: "dim small" }, "Twitch's API lists the VODs; it does not hand out the video. Open a VOD at a game, and to read its openers, save the video yourself and analyse the file below (Use for analysis fills in who and when it starts)."),
+    st.twitch.vods.length ? st.twitch.vods.map((vod) => h("div", { class: "tft-vod" },
+      h("div", { class: "meta" }, h("b", {}, vod.title || vod.id), h("span", { class: "dim small" }, `${new Date(vod.started_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${hms(vod.duration)} · ${vod.games.length} tracked game${vod.games.length === 1 ? "" : "s"}`)),
+      h("span", { class: "tft-held" }, vod.games.map(([, at], i) => h("button", { class: "ghost", onclick: () => invoke("open_opgg", { url: `${vod.url}?t=${Math.floor(at / 3600)}h${Math.floor(at / 60) % 60}m${Math.floor(at % 60)}s` }).catch(fail) }, icon("play"), `Game ${i + 1} at ${hms(at)}`))),
+      h("button", { class: "ghost", onclick: () => { f.player = st.twitch.player; f.started = localInput(vod.started_at); saveForm(); renderLines(); } }, "Use for analysis"))) : h("p", { class: "dim" }, "No past broadcasts.")) : null;
+
+  const openersCard = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Openers and what they became", h("span", { class: "r dim" }, `${v.vods.reduce((n, r) => n + r.games.length, 0)} games read from ${v.vods.length} video${v.vods.length === 1 ? "" : "s"}`)),
+    v.openers.length ? h("table", { class: "tft-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Opener (stage 2)"), h("th", {}, "Games"), h("th", {}, "Players"), h("th", {}, "Avg place"), h("th", {}, "Played into"))),
+      h("tbody", {}, v.openers.map((o) => h("tr", {},
+        h("td", {}, h("b", {}, o.opener), h("div", {}, traitList2(o.traits))),
+        h("td", { class: "num" }, o.games),
+        h("td", { class: "dim small" }, o.players.join(", ") || "–"),
+        h("td", { class: "num" }, o.avg_placement !== null && o.avg_placement !== undefined ? o.avg_placement.toFixed(2) : "–"),
+        h("td", {}, h("span", { class: "tft-held" }, o.into.map(([c, n, avgp]) => c !== null && comp(c) ? compChip(c, `×${n}${avgp ? ` · ${avgp.toFixed(1)}` : ""}`) : h("span", { class: "tft-chip static dim" }, `other ×${n}`)))))))) : h("p", { class: "dim" }, "Analyse a video below to see openers here."));
+
+  const analyzeCard = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Read a video", h("span", { class: "r dim" }, "a VOD you saved, or one of your recordings")),
+    h("p", { class: "dim small" }, "Riftclip samples the video every few seconds and reads the stage and the trait panel (Windows' text recognition), splits it into games and works out each opener and what it became. If the game fills the picture the default layout fits; otherwise adjust it in Settings > Teamfight Tactics."),
+    v.recordings.length ? h("div", { class: "tft-entries-bar" }, h("span", { class: "dim" }, "My recordings"),
+      h("select", { onchange: (e) => { const r = v.recordings.find((x) => String(x.match_id) === e.target.value); if (r) { f.path = r.path; f.player = me || ""; f.started = localInput(r.started_at); saveForm(); renderLines(); } } },
+        h("option", { value: "" }, "Choose…"), v.recordings.slice(0, 40).map((r) => h("option", { value: r.match_id }, new Date(r.started_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }))))) : null,
+    h("div", { class: "tft-vodform" },
+      h("label", {}, "Video file", h("input", { type: "text", placeholder: "C:\\Videos\\vod.mp4", value: f.path, oninput: (e) => { f.path = e.target.value; saveForm(); } })),
+      h("label", {}, "Whose games", h("select", { onchange: (e) => { f.player = e.target.value; saveForm(); } }, h("option", { value: "" }, "Unknown"), players.map((p) => h("option", { value: p, selected: f.player === p }, p === me ? `${p} (me)` : p)))),
+      h("label", {}, "Video starts at", h("input", { type: "datetime-local", value: f.started, oninput: (e) => { f.started = e.target.value; saveForm(); } })),
+      h("label", {}, "Every (s)", h("input", { type: "number", min: 2, max: 60, value: f.every, oninput: (e) => { f.every = Number(e.target.value) || 6; saveForm(); } })),
+      busy ? h("button", { onclick: () => invoke("tft_vod_stop").catch(fail) }, "Stop")
+        : h("button", { class: "primary", disabled: !f.path, onclick: () => {
+          st.progress = { done: 0, total: 0, finished: false }; renderLines();
+          const started = f.started ? Math.floor(new Date(f.started).getTime() / 1000) : null;
+          invoke("tft_vod_analyze", { path: f.path, player: f.player, startedAt: started, every: f.every }).catch((e) => { st.progress = null; fail(e); renderLines(); });
+        } }, "Read video")),
+    busy && st.progress ? h("div", { class: "tft-progress" }, h("div", { class: "bar", style: `width:${st.progress.total ? Math.round((st.progress.done / st.progress.total) * 100) : 3}%` }),
+      h("span", { class: "dim small" }, st.progress.total ? `${hms(st.progress.done)} of ${hms(st.progress.total)}` : "Starting…")) : null);
+
+  const vodsCard = v.vods.length ? h("div", { class: "card tft-sec" }, h("h3", {}, "Videos read"),
+    v.vods.map((r) => {
+      const open = st.open[r.source];
+      return h("div", { class: "tft-vodrec" },
+        h("div", { class: "hd", onclick: () => { st.open[r.source] = !open; renderLines(); } },
+          h("b", {}, r.source.split(/[\\/]/).pop()), h("span", { class: "dim small" }, `${r.player || "unknown player"} · ${r.games.length} game${r.games.length === 1 ? "" : "s"}`),
+          h("span", { class: "r" }, h("button", { class: "ghost danger", onclick: (e) => { e.stopPropagation(); invoke("tft_vod_delete", { source: r.source }).then(loadStreamers).catch(fail); } }, "Delete"), icon(open ? "chevl" : "chevr"))),
+        open ? r.games.map((g, i) => h("div", { class: "tft-vodgame" },
+          g.placement ? placeBadge(g.placement) : h("span", { class: "tft-place" }, "?"),
+          h("div", { class: "meta" }, h("b", {}, `Game ${i + 1} · ${hms(g.start)}`), h("span", { class: "dim small" }, g.opener ? `Opener: ${g.opener}` : "Opener: not one of tftflow's")),
+          h("div", { class: "path" },
+            h("span", { class: "step" }, h("span", { class: "dim small" }, "Stage 2"), traitList2(g.opener_traits)),
+            (() => { const s3 = g.stages.filter(([s]) => s[0] === 3).pop(); return s3 ? [h("span", { class: "arrow" }, "→"), h("span", { class: "step" }, h("span", { class: "dim small" }, `Stage ${s3[0][0]}-${s3[0][1]}`), traitList2(s3[1]))] : null; })(),
+            h("span", { class: "arrow" }, "→"),
+            h("span", { class: "step" }, h("span", { class: "dim small" }, "Final"), g.final_comp !== null && comp(g.final_comp) ? compChip(g.final_comp) : traitList2(g.final_traits))))) : null);
+    })) : null;
+
+  return h("div", { class: "tft-entries" },
+    h("p", { class: "dim" }, "Collect what top players do: their games from Riot's API, and from their stream VODs (or your own recordings), the openers they play and what they turn them into."),
+    playersCard, twitchCard, openersCard, analyzeCard, vodsCard);
+}
+
 // ---------------------------------------------------------------- page
 
 function renderLines() {
@@ -1240,7 +1391,7 @@ function renderLines() {
   if (!box) return;
   const d = lines.data;
   const updated = d ? new Date(d.fetched_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["units", "Units"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"], ["explorer", "Explorer"]].map(([v, label]) =>
+  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["units", "Units"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"], ["explorer", "Explorer"], ["streamers", "Streamers"]].map(([v, label]) =>
     h("button", { class: lines.view === v ? "active" : "", onclick: () => setLinesView(v) }, label,
       d && lines.analysis && (v === "packages" || v === "feeders") ? h("span", { class: "dim" }, ` ${lines.analysis[v].length}`) : null,
       v === "tags" && d ? h("span", { class: "dim" }, ` ${Object.keys(taggedUnits()).length}`) : null)));
@@ -1267,6 +1418,7 @@ function renderLines() {
   else if (lines.view === "history") main = h("div", { class: "tft-full wide" }, historyView());
   else if (lines.view === "explorer") main = h("div", { class: "tft-full wide" }, explorerView());
   else if (lines.view === "units") main = h("div", { class: "tft-full wide" }, unitsView());
+  else if (lines.view === "streamers") main = h("div", { class: "tft-full wide" }, streamersView());
   else if (lines.detail !== null) main = h("div", { class: "tft-full wide" }, compDetail(lines.detail), credit);
   else main = h("div", { class: "tft-layout" }, havePanel(), h("div", {}, linesList(), credit));
   box.replaceChildren(head, main);

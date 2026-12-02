@@ -30,7 +30,7 @@ button.ghost { background: transparent; color: var(--dim); padding: 5px 8px; }
 button.ghost:hover:not(:disabled) { color: var(--text); background: var(--s2); }
 button.danger:hover:not(:disabled) { color: var(--down); }
 button .ico { width: 15px; height: 15px; }
-input[type=text], input[type=password], input[type=number], select { background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; padding: 6px 10px; min-width: 0; user-select: text; }
+input[type=text], input[type=password], input[type=number], input[type=datetime-local], select { background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; padding: 6px 10px; min-width: 0; user-select: text; }
 input:focus, select:focus, button:focus-visible { outline: 2px solid var(--up); outline-offset: 1px; }
 .ico { width: 1em; height: 1em; fill: currentColor; display: block; flex: none; }
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
@@ -747,3 +747,21 @@ details.more[open] summary::before { transform: rotate(90deg); }
 .tft-table.units tr.edited td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
 #view-lines .page-head { flex-wrap: wrap; row-gap: 10px; }
 #view-lines .page-head h1 { white-space: nowrap; }
+
+/* ---------- TFT streamers ---------- */
+.tft-table td.acts { white-space: nowrap; text-align: right; }
+.tft-vod { display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: var(--s2); border-radius: 10px; flex-wrap: wrap; }
+.tft-vod .meta { display: flex; flex-direction: column; min-width: 260px; flex: 1; }
+.tft-vodform { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.tft-vodform label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
+.tft-vodform input[type=text] { width: 360px; }
+.tft-vodform input[type=number] { width: 80px; }
+.tft-vodrec { border-radius: 10px; background: var(--s2); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.tft-vodrec .hd { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.tft-vodrec .hd .r { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.tft-vodgame { display: flex; align-items: center; gap: 12px; padding: 6px 4px; border-top: 1px solid var(--line); }
+.tft-vodgame .meta { width: 220px; flex: none; display: flex; flex-direction: column; }
+.tft-vodgame .path { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tft-vodgame .step { display: flex; flex-direction: column; gap: 3px; }
+.tft-vodgame .arrow { color: var(--faint); }
+input[type=datetime-local] { color-scheme: dark; }

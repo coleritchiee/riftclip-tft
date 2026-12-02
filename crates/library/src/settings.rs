@@ -178,6 +178,13 @@ pub struct AppSettings {
     /// Outline all five shop cards, to line them up.
     pub tft_shop_outline: bool,
     pub tft_shop: ShopLayout,
+    /// The player's Twitch application (dev.twitch.tv), to find streamers' VODs.
+    pub twitch_client_id: String,
+    pub twitch_client_secret: String,
+    /// Where a VOD shows the stage label and the trait panel, as fractions of
+    /// the picture: x, y, width, height.
+    pub tft_vod_stage: [f32; 4],
+    pub tft_vod_traits: [f32; 4],
 }
 
 /// Where TFT's shop is, as fractions of the screen: the first card's left
@@ -225,6 +232,10 @@ impl Default for AppSettings {
             tft_shop_highlight: false,
             tft_shop_outline: false,
             tft_shop: ShopLayout::default(),
+            twitch_client_id: String::new(),
+            twitch_client_secret: String::new(),
+            tft_vod_stage: [0.36, 0.0, 0.14, 0.045],
+            tft_vod_traits: [0.0, 0.17, 0.15, 0.6],
         }
     }
 }
