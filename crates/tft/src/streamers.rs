@@ -148,6 +148,10 @@ pub struct VodRecord {
     pub started_at: Option<i64>,
     pub analyzed_at: i64,
     pub games: Vec<VodGame>,
+    /// Read from start to end without Riot's data (games found on screen,
+    /// placements read from the end-of-game banner).
+    #[serde(default)]
+    pub scanned: bool,
 }
 
 // ---------------------------------------------------------------- reading text
@@ -626,7 +630,7 @@ pub fn overview_on(store: &Store, players: Option<&[String]>, patch: Option<&str
     let names: Vec<String> = tracked.iter().filter(|p| keep(p)).cloned().collect();
     let mut games: Vec<crate::history::TftGame> = store.games.iter().filter(|(p, _)| keep(p)).flat_map(|(_, g)| g.iter().filter(|g| on_patch(g)).cloned()).collect();
     games.iter_mut().for_each(|g| crate::history::resolve(g, data));
-    let st = crate::history::stats(&games, data);
+    let mut st = crate::history::stats(&games, data);
     let patch_of: BTreeMap<&str, &str> = store.games.values().flatten().map(|g| (g.id.as_str(), g.patch.as_str())).collect();
     let vods: Vec<VodRecord> = store
         .vods
@@ -640,6 +644,18 @@ pub fn overview_on(store: &Store, players: Option<&[String]>, patch: Option<&str
             r
         })
         .collect();
+
+    // Without Riot's games, the placements read from the VODs.
+    if st.overall.games == 0 {
+        let read: Vec<crate::history::TftGame> = vods.iter().flat_map(|r| r.games.iter()).filter_map(|g| g.placement).map(|p| crate::history::TftGame { placement: p, ..Default::default() }).collect();
+        st.overall = crate::history::Summary::of(read.iter());
+        let mut by: BTreeMap<Option<u64>, Vec<crate::history::TftGame>> = BTreeMap::new();
+        for g in vods.iter().flat_map(|r| r.games.iter()).filter(|g| g.placement.is_some()) {
+            by.entry(g.final_comp).or_default().push(crate::history::TftGame { placement: g.placement.unwrap_or(0), ..Default::default() });
+        }
+        st.by_comp = by.into_iter().map(|(c, gs)| (c, crate::history::Summary::of(gs.iter()))).collect();
+        st.by_comp.sort_by(|a, b| b.1.games.cmp(&a.1.games));
+    }
 
     // Levels.
     let mut by_level: BTreeMap<u8, (Vec<f64>, Vec<f64>, Vec<f64>)> = BTreeMap::new();
@@ -1094,6 +1110,17 @@ mod tests {
         assert_eq!(a.levels[0].avg, (2, 1));
         assert_eq!(a.examples[0].similarity, 1.0);
         assert!(pro_advice(&store, &mine[..1], &d).games == 0);
+    }
+
+    #[test]
+    fn placements_from_vods_without_riot_games() {
+        let d = data();
+        let vg = |p: u32, c: u64| VodGame { placement: Some(p), final_comp: Some(c), opener: Some("X".into()), ..Default::default() };
+        let store = Store { tracked: vec![Tracked { riot_id: "dishsoap".into(), twitch: "dishsoap".into(), ..Default::default() }], vods: vec![VodRecord { player: "dishsoap".into(), games: vec![vg(1, 1), vg(3, 1), vg(8, 2)], scanned: true, ..Default::default() }], ..Default::default() };
+        let o = overview(&store, None, &d);
+        assert_eq!(o.summary.games, 3);
+        assert!((o.summary.avg_placement - 4.0).abs() < 1e-9);
+        assert_eq!(o.by_comp[0], (Some(1), crate::history::Summary { games: 2, avg_placement: 2.0, top4: 1.0, wins: 1 }));
     }
 
     #[test]

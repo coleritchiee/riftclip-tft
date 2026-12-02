@@ -82,6 +82,53 @@ pub fn place_games(vods: &mut [Vod], games: &[TftGame]) {
     }
 }
 
+/// A channel's past broadcasts listed by yt-dlp (no Twitch application
+/// needed): `yt-dlp --flat-playlist -J <channel videos page>`.
+pub fn vods_with_tool(tool: &std::path::Path, channel: &str) -> Result<Vec<Vod>, String> {
+    let login: String = channel.trim().to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    if login.is_empty() {
+        return Err("No Twitch channel.".into());
+    }
+    let name = tool.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if name.contains("streamlink") {
+        return Err("Listing a channel's VODs without a Twitch application needs yt-dlp (streamlink can't list them).".into());
+    }
+    let out = std::process::Command::new(tool)
+        .args(["--flat-playlist", "-J", "--playlist-end", "20"])
+        .arg(format!("https://www.twitch.tv/{login}/videos?filter=archives&sort=time"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run {}: {e}", tool.display()))?;
+    if !out.status.success() {
+        return Err(format!("yt-dlp could not list {login}'s videos: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+    }
+    parse_playlist(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// VODs from yt-dlp's JSON for a channel's videos page.
+pub fn parse_playlist(json: &str) -> Result<Vec<Vod>, String> {
+    let v: Value = serde_json::from_str(json).map_err(|e| format!("yt-dlp's list: {e}"))?;
+    Ok(v.get("entries")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| {
+                    let id = e.get("id").and_then(Value::as_str)?.trim_start_matches('v').to_string();
+                    let url = e.get("url").and_then(Value::as_str).filter(|u| u.starts_with("http")).map(String::from).unwrap_or_else(|| format!("https://www.twitch.tv/videos/{id}"));
+                    Some(Vod {
+                        title: e.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
+                        url,
+                        started_at: e.get("timestamp").and_then(Value::as_i64).unwrap_or(0),
+                        duration: e.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
+                        games: Vec::new(),
+                        id,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 pub struct Twitch {
     http: reqwest::blocking::Client,
     client_id: String,
@@ -147,6 +194,17 @@ impl Twitch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yt_dlp_lists_vods() {
+        let j = r#"{"_type":"playlist","entries":[{"id":"v2345","url":"https://www.twitch.tv/videos/2345","title":"Ranked","duration":14400.0,"timestamp":1764000000},{"id":"v99","title":"Old"}]}"#;
+        let v = parse_playlist(j).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].id.as_str(), v[0].url.as_str(), v[0].duration, v[0].started_at), ("2345", "https://www.twitch.tv/videos/2345", 14400.0, 1764000000));
+        assert_eq!(v[1].url, "https://www.twitch.tv/videos/99");
+        assert!(parse_playlist("nope").is_err());
+        assert!(vods_with_tool(std::path::Path::new("streamlink"), "x").is_err());
+    }
 
     #[test]
     fn durations_times_and_links() {

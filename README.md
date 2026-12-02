@@ -166,6 +166,15 @@ instant replays. Marks on its timeline come from you:
   how often a unit is fielded and what its 3-star is worth; with nothing entered, the Lines page
   opens on this patch's best comps, uncontested ones and the augments that help most. The review
   compares your comps against the ladder too, and flags only gaps unlikely to be luck.
+- **Without a Riot API key:** two sources still work. Meta › Comps and Augments & units read
+  tactics.tools' public stat pages (robots.txt allows them; read a few times a day with Riftclip's
+  own user agent, and labelled as tactics.tools wherever shown): units, items, 3-stars and trait
+  levels over every board on the page's sample (about 20,000 Diamond+ boards), and the most played
+  comps — so comp tiers there lean on tftflow's, while unit, item and 3-star evidence is full.
+  Augment stats aren't on the public pages. And **Watch VODs for openers** needs only yt-dlp: it
+  lists a streamer's past broadcasts itself, finds each game in a VOD from the stage label (a frame
+  every 90 s), reads each game's early boards, levels and opener as usual, and reads the placement
+  from the end-of-game banner. A Riot key adds exact placements, augments and comps per game.
 - **Streamers:** track top players by Riot ID (and Twitch channel). **Add top streamers** tracks
   Dishsoap, k3soju, Wasianiverson, Robinsongz, Setsuko, Kurumx and Milk by name; a player added
   without a tag gets it on the first sync (the usual tags are tried, and the account on the

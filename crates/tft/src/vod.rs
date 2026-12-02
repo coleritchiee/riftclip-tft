@@ -25,11 +25,13 @@ pub struct VodLayout {
     /// The player's level ("Lvl. 5", above the shop on the left), read when
     /// the stage cannot be.
     pub level: Rect,
+    /// Where the placement shows when a game ends for the player ("4th").
+    pub placement: Rect,
 }
 
 impl Default for VodLayout {
     fn default() -> Self {
-        VodLayout { stage: (0.36, 0.0, 0.14, 0.045), traits: (0.0, 0.17, 0.15, 0.6), level: (0.15, 0.815, 0.1, 0.045) }
+        VodLayout { stage: (0.36, 0.0, 0.14, 0.045), traits: (0.0, 0.17, 0.15, 0.6), level: (0.15, 0.815, 0.1, 0.045), placement: (0.3, 0.2, 0.4, 0.45) }
     }
 }
 
@@ -279,10 +281,121 @@ pub fn watch_window(
     Ok(obs)
 }
 
+// ---------------------------------------------------------------- whole VODs without Riot's data
+
+/// The placement in recognised end-of-game text: "4th", "1st place",
+/// "You placed 2nd".
+pub fn parse_placement(text: &str) -> Option<u32> {
+    let lower = text.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    for i in 0..chars.len() {
+        let Some(d) = chars[i].to_digit(10) else { continue };
+        if !(1..=8).contains(&d) || (i > 0 && chars[i - 1].is_ascii_digit()) || chars.get(i + 1).is_some_and(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let rest: String = chars[i + 1..].iter().take(3).collect::<String>().trim_start().to_string();
+        let suffix = match d {
+            1 => "st",
+            2 => "nd",
+            3 => "rd",
+            _ => "th",
+        };
+        if rest.starts_with(suffix) {
+            return Some(d);
+        }
+    }
+    None
+}
+
+/// The games in a video, found by reading only the stage every `every`
+/// seconds from `from`: (start, end) in seconds into the video, where a game
+/// starts at a stage-1 (or early stage-2) frame after no game or after a
+/// later stage, and ends at its last frame with a stage.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_games(ffmpeg: &Path, input: &str, from: f64, duration: f64, every: f64, layout: &VodLayout, ocr: &mut dyn Ocr, progress: &mut dyn FnMut(f64, f64) -> bool) -> Result<Vec<(f64, f64)>, String> {
+    let (w, h) = FRAME;
+    let every = every.clamp(20.0, 300.0);
+    let mut seen: Vec<(f64, (u8, u8))> = Vec::new();
+    let mut misses = 0;
+    let mut t = from.max(0.0);
+    while t < duration {
+        if !progress(t, duration) {
+            return Err("stopped".into());
+        }
+        match frame_at(ffmpeg, input, t) {
+            Ok(f) => {
+                misses = 0;
+                let (px, cw, ch) = crop(&f, w, h, layout.stage);
+                if let Some(s) = parse_stage(&ocr.text(&px, cw, ch)?) {
+                    seen.push((t, s));
+                }
+            }
+            Err(e) => {
+                misses += 1;
+                if misses > 5 {
+                    return Err(e);
+                }
+            }
+        }
+        t += every;
+    }
+    Ok(games_in(&seen, every))
+}
+
+/// Games from (time, stage) readings: a new game when the stage goes back,
+/// or after a gap of over 15 minutes with none (the stage is often unreadable
+/// for a while: carousels, close-ups, the streamer's overlays).
+pub fn games_in(seen: &[(f64, (u8, u8))], every: f64) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64, (u8, u8))> = Vec::new();
+    for &(t, s) in seen {
+        match out.last_mut() {
+            Some((_, end, last)) if s >= *last && t - *end <= (every * 6.0).max(900.0) => {
+                *end = t;
+                *last = s;
+            }
+            // A stray earlier reading within a game (a misread): skip it.
+            Some((_, end, last)) if s.0 == last.0 && t - *end <= every * 2.0 => {}
+            _ => out.push((t, t, s)),
+        }
+    }
+    // A game is only worth reading if it got to stage 2 and was seen early.
+    out.into_iter().filter(|(_, _, last)| last.0 >= 2).map(|(a, b, _)| (a, b)).collect()
+}
+
+/// The placement shown as a game ends: frames every 8 s from `from` for
+/// `span` seconds.
+pub fn read_placement(ffmpeg: &Path, input: &str, from: f64, span: f64, layout: &VodLayout, ocr: &mut dyn Ocr) -> Option<u32> {
+    let (w, h) = FRAME;
+    let mut t = from.max(0.0);
+    while t <= from + span {
+        if let Ok(f) = frame_at(ffmpeg, input, t) {
+            let (px, cw, ch) = crop(&f, w, h, layout.placement);
+            if let Some(p) = ocr.text(&px, cw, ch).ok().as_deref().and_then(parse_placement) {
+                return Some(p);
+            }
+        }
+        t += 8.0;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Trait;
+
+    #[test]
+    fn placements_and_games_from_readings() {
+        assert_eq!(parse_placement("4th"), Some(4));
+        assert_eq!(parse_placement("You placed 1st!"), Some(1));
+        assert_eq!(parse_placement("2 nd place"), Some(2));
+        assert_eq!(parse_placement("3th"), None);
+        assert_eq!(parse_placement("12th"), None);
+        assert_eq!(parse_placement("Stage 4-2"), None);
+        // Two games: 1-2 .. 5-3, then 1-1 .. 4-1; a lone 1-x blip is not a game.
+        let seen = vec![(0.0, (1, 2)), (90.0, (2, 1)), (180.0, (2, 5)), (270.0, (2, 3)), (360.0, (3, 2)), (900.0, (5, 3)), (1500.0, (1, 1)), (1590.0, (2, 2)), (2000.0, (4, 1)), (5000.0, (1, 3))];
+        assert_eq!(games_in(&seen, 90.0), vec![(0.0, 900.0), (1500.0, 2000.0)]);
+    }
 
     #[test]
     fn crops_cut_the_right_pixels() {
@@ -341,7 +454,7 @@ mod tests {
     #[test]
     fn layout_defaults_are_on_screen() {
         let l = VodLayout::default();
-        for (x, y, w, h) in [l.stage, l.traits, l.level] {
+        for (x, y, w, h) in [l.stage, l.traits, l.level, l.placement] {
             assert!(x >= 0.0 && y >= 0.0 && x + w <= 1.0 && y + h <= 1.0);
         }
     }

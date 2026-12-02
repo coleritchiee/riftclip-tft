@@ -1463,7 +1463,9 @@ pub fn watch_all(app: &AppHandle, only: Option<String>) -> Result<usize, String>
         return Err("ffmpeg was not found (Settings > Hotkey and tools).".into());
     }
     let data = tft_dataset(&state).ok_or("Open TFT lines once so the comps are loaded.")?;
-    let twitch = tft::twitch::Twitch::new(&settings.twitch_client_id, &settings.twitch_client_secret)?;
+    // Without a Twitch application, VODs are listed with yt-dlp; without
+    // Riot games, games are found on screen (see `watch_keyless`).
+    let twitch = tft::twitch::Twitch::new(&settings.twitch_client_id, &settings.twitch_client_secret).ok();
     if state.tft_vod_running.swap(true, Ordering::SeqCst) {
         return Err("A video is already being read.".into());
     }
@@ -1474,17 +1476,27 @@ pub fn watch_all(app: &AppHandle, only: Option<String>) -> Result<usize, String>
     let result = (|| -> Result<usize, String> {
         let mut ocr = FrameOcr(recorder::screen_text::ScreenText::new().map_err(|e| format!("text recognition is not available: {e}"))?);
         let r = |a: [f32; 4]| (a[0], a[1], a[2], a[3]);
-        let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level) };
+        let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level), placement: r(settings.tft_vod_placement) };
         let analysis = tft::packages::analyze(&data, &read_tft_edits(&state));
         // What to read: (player, VOD, Riot game, seconds into the VOD).
         let store = read_streamers(&state);
         let done = tft::streamers::watched(&store);
         let mut todo = Vec::new();
+        let mut keyless: Vec<(String, tft::twitch::Vod)> = Vec::new();
+        let tool_path = std::path::Path::new(&tool);
         for t in store.tracked.iter().filter(|t| !t.twitch.trim().is_empty() && only.as_ref().is_none_or(|o| *o == t.riot_id)) {
             let games = store.games.get(&t.riot_id).cloned().unwrap_or_default();
-            if games.is_empty() {
+            let Some(twitch) = twitch.as_ref().filter(|_| !games.is_empty()) else {
+                // No Riot games or no Twitch application: whole VODs, read on screen.
+                match tft::twitch::vods_with_tool(tool_path, &t.twitch) {
+                    Ok(v) => {
+                        let read: std::collections::BTreeSet<&str> = store.vods.iter().filter(|r| r.scanned || !r.games.is_empty()).map(|r| r.source.as_str()).collect();
+                        keyless.extend(v.into_iter().filter(|v| !read.contains(v.url.as_str())).take(2).map(|v| (t.riot_id.clone(), v)));
+                    }
+                    Err(e) => send(WatchProgress { game: 0, games: 0, player: t.riot_id.clone(), frame: 0, frames: 0, openers: 0, error: Some(e), finished: false }),
+                }
                 continue;
-            }
+            };
             let mut vods = match twitch.vods(&t.twitch) {
                 Ok(v) => v,
                 Err(e) => {
@@ -1548,13 +1560,82 @@ pub fn watch_all(app: &AppHandle, only: Option<String>) -> Result<usize, String>
             // Saved game by game, so a stop keeps what was read.
             let mut store = read_streamers(&state);
             let pos = store.vods.iter().position(|r| r.source == vod.url).unwrap_or_else(|| {
-                store.vods.insert(0, tft::streamers::VodRecord { player: player.clone(), source: vod.url.clone(), started_at: Some(vod.started_at), analyzed_at: now_unix(), games: Vec::new() });
+                store.vods.insert(0, tft::streamers::VodRecord { player: player.clone(), source: vod.url.clone(), started_at: Some(vod.started_at), analyzed_at: now_unix(), games: Vec::new(), scanned: false });
                 0
             });
             let rec = &mut store.vods[pos];
             rec.analyzed_at = now_unix();
             rec.games.push(g);
             rec.games.sort_by(|a, b| a.start.total_cmp(&b.start));
+            write_streamers(&state, &store)?;
+        }
+        // Whole VODs without Riot's data, two per player at most per run (the
+        // newest first): a sparse pass finds the games, then each one's early
+        // game is read as above and its placement from the end-of-game banner.
+        keyless.sort_by(|a, b| b.1.started_at.cmp(&a.1.started_at));
+        for (vi, (player, vod)) in keyless.into_iter().enumerate() {
+            if state.tft_vod_stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let url = match tft::vod::stream_url(tool_path, &vod.url) {
+                Ok(u) => u,
+                Err(e) => {
+                    send(WatchProgress { game: 0, games: 0, player: player.clone(), frame: 0, frames: 0, openers, error: Some(e), finished: false });
+                    continue;
+                }
+            };
+            let duration = if vod.duration > 0.0 { vod.duration } else { tft::vod::probe(ffmpeg.path(), std::path::Path::new(&url)).map(|p| p.0).unwrap_or(0.0) };
+            let mut last = std::time::Instant::now();
+            let found = tft::vod::scan_games(ffmpeg.path(), &url, 0.0, duration, 90.0, &layout, &mut ocr, &mut |t, total| {
+                if last.elapsed().as_millis() > 600 {
+                    last = std::time::Instant::now();
+                    send(WatchProgress { game: vi, games: 0, player: format!("{player}: finding games"), frame: (t / 90.0) as usize, frames: (total / 90.0) as usize, openers, error: None, finished: false });
+                }
+                !state.tft_vod_stop.load(Ordering::SeqCst)
+            });
+            let found = match found {
+                Ok(f) => f,
+                Err(e) if e == "stopped" => break,
+                Err(e) => {
+                    send(WatchProgress { game: 0, games: 0, player: player.clone(), frame: 0, frames: 0, openers, error: Some(e), finished: false });
+                    continue;
+                }
+            };
+            let total = found.len();
+            for (gi, (start, end)) in found.into_iter().enumerate() {
+                if state.tft_vod_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut last = std::time::Instant::now();
+                let obs = tft::vod::watch_window(ffmpeg.path(), &url, (start - 60.0).max(0.0), (start + 18.0 * 60.0).min(end + 60.0), 20.0, (3, 2), &layout, &mut ocr, &data, &mut |frame, frames| {
+                    if last.elapsed().as_millis() > 400 {
+                        last = std::time::Instant::now();
+                        send(WatchProgress { game: gi, games: total, player: player.clone(), frame, frames, openers, error: None, finished: false });
+                    }
+                    !state.tft_vod_stop.load(Ordering::SeqCst)
+                });
+                let Ok(obs) = obs else { continue };
+                let mut g = tft::streamers::summarize(&obs, &data, Some(&analysis));
+                g.placement = tft::vod::read_placement(ffmpeg.path(), &url, end, 150.0, &layout, &mut ocr);
+                g.end = end;
+                if g.opener.is_some() || !g.opener_traits.is_empty() {
+                    openers += 1;
+                }
+                let mut store = read_streamers(&state);
+                let pos = store.vods.iter().position(|r| r.source == vod.url).unwrap_or_else(|| {
+                    store.vods.insert(0, tft::streamers::VodRecord { player: player.clone(), source: vod.url.clone(), started_at: Some(vod.started_at).filter(|t| *t > 0), analyzed_at: now_unix(), games: Vec::new(), scanned: false });
+                    0
+                });
+                store.vods[pos].games.push(g);
+                store.vods[pos].analyzed_at = now_unix();
+                write_streamers(&state, &store)?;
+            }
+            // Done with this VOD (even with no games in it).
+            let mut store = read_streamers(&state);
+            match store.vods.iter_mut().find(|r| r.source == vod.url) {
+                Some(r) => r.scanned = true,
+                None => store.vods.insert(0, tft::streamers::VodRecord { player: player.clone(), source: vod.url.clone(), started_at: Some(vod.started_at).filter(|t| *t > 0), analyzed_at: now_unix(), games: Vec::new(), scanned: true }),
+            }
             write_streamers(&state, &store)?;
         }
         Ok(openers)
@@ -1663,7 +1744,7 @@ pub fn read_video(state: &AppState, file: &std::path::Path, player: &str, starte
     let data = tft_dataset(state).ok_or("Open TFT lines once so the comps are loaded.")?;
     let mut ocr = FrameOcr(recorder::screen_text::ScreenText::new().map_err(|e| format!("text recognition is not available: {e}"))?);
     let r = |a: [f32; 4]| (a[0], a[1], a[2], a[3]);
-    let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level) };
+    let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level), placement: r(settings.tft_vod_placement) };
     let obs = tft::vod::analyze(ffmpeg.path(), file, every, &layout, &mut ocr, &data, &mut |done, total| {
         progress(done, total);
         !state.tft_vod_stop.load(Ordering::SeqCst)
@@ -1672,7 +1753,7 @@ pub fn read_video(state: &AppState, file: &std::path::Path, player: &str, starte
     let games: Vec<tft::streamers::VodGame> = tft::streamers::split_games(&obs).iter().map(|g| tft::streamers::summarize(g, &data, Some(&analysis))).collect();
     let n = games.len();
     let mut store = read_streamers(state);
-    let mut record = tft::streamers::VodRecord { player: player.trim().to_string(), source: file.display().to_string(), started_at, analyzed_at: now_unix(), games };
+    let mut record = tft::streamers::VodRecord { player: player.trim().to_string(), source: file.display().to_string(), started_at, analyzed_at: now_unix(), games, scanned: true };
     if let Some(matches) = store.games.get(&record.player) {
         tft::streamers::link_matches(&mut record, matches, &data);
     } else if record.player == settings.riot_id {

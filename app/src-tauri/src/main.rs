@@ -712,10 +712,13 @@ fn main() {
                                 log(&app.state::<AppState>().base_dir, &format!("ladder: {e}"));
                             }
                         }
-                        if s.tft_streamers_autosync && !s.riot_api_key.trim().is_empty() {
-                            commands::sync_all(&app);
-                            // Then read the openers of the new games from their VODs.
-                            if !s.tft_stream_tool.trim().is_empty() && !s.twitch_client_id.trim().is_empty() {
+                        if s.tft_streamers_autosync {
+                            if !s.riot_api_key.trim().is_empty() {
+                                commands::sync_all(&app);
+                            }
+                            // Then read openers from their VODs (with Riot's games
+                            // where there are some, else whole VODs read on screen).
+                            if !s.tft_stream_tool.trim().is_empty() {
                                 let _ = commands::watch_all(&app, None);
                             }
                         }
