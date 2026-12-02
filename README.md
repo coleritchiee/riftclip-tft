@@ -146,6 +146,26 @@ instant replays. Marks on its timeline come from you:
   groups games played close together, with your rank (read from Riot's API after each game) and
   the LP each session won or lost; after three bottom-four games in a row in a session,
   Riftclip suggests a break.
+- **Ladder (Meta › Comps, Meta › Augments & units):** how comps, augments and units actually do
+  among top players, from the Explorer's boards (top Challenger players' recent matches, collected
+  every few hours while Riftclip runs; the newest four patches are kept). Every average is
+  adjusted for sample size (pulled toward what's expected by 20 games' worth) and shown with its
+  90% range, so a handful of lucky games can't top a list; differences that could be luck are
+  faded. Comps get a ladder tier, measured against the average of boards matched to a comp (boards
+  knocked out early match no comp as often, which would otherwise flatter every comp), shown
+  against tftflow's: **Better / Worse than tftflow says**, **Strong and uncontested** (surely above
+  average and played less than most) and **Popular but losing**, with the change since the last
+  patch. Augment effects are measured inside the comps they were played in, so an augment isn't
+  credited for the strong comps it goes with. **Rank lines with ladder results** (on by default)
+  moves tftflow's tiers toward the ladder's where there are enough boards (all the way from about
+  60 boards), and adds how your augments and items do in each comp ("Slammin' −0.4 here"); the
+  stage 1 holds follow. Each comp's page has **On the ladder**: what its carries' items, full
+  builds, augments, final level, 3-stars and flex units do against the comp's own average, and
+  tftflow's builds marked with how they do (or that they're rarely built), with the ladder's best
+  build where it differs. Line cards show the comp's ladder average and play rate; unit cards show
+  how often a unit is fielded and what its 3-star is worth; with nothing entered, the Lines page
+  opens on this patch's best comps, uncontested ones and the augments that help most. The review
+  compares your comps against the ladder too, and flags only gaps unlikely to be luck.
 - **Streamers:** track top players by Riot ID (and Twitch channel). **Add top streamers** tracks
   Dishsoap, k3soju, Wasianiverson, Robinsongz, Setsuko, Kurumx and Milk by name; a player added
   without a tag gets it on the first sync (the usual tags are tried, and the account on the

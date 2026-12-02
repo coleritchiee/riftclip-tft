@@ -945,3 +945,12 @@ button.util { padding: 1px 6px; }
 .tft-lcols { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
 .tft-lcol { display: flex; flex-direction: column; gap: 2px; }
 @media (max-width: 900px) { .tft-callouts { grid-template-columns: 1fr; } }
+.tft-ladderbuild { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 12px; color: var(--dim); }
+.tft-build .tft-ladderchip { margin-left: auto; }
+.tft-build.ladder-best { border-top: 1px dashed var(--line2); padding-top: 6px; }
+.tft-build.ladder-best .lbl { font-weight: 700; }
+.tft-build { align-items: center; }
+.tft-card .ladder { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tft-pulse { margin-bottom: 12px; }
+.tft-pulse .cols { display: flex; flex-direction: column; gap: 10px; }
+.tft-pulse h3 .r { display: inline-flex; align-items: center; gap: 8px; }

@@ -559,6 +559,7 @@ function linesList() {
   const count = [...byTier.values()].reduce((n, v) => n + v.length, 0);
   return h("div", { class: "tft-lines" },
     h("div", { class: "tft-linebar" }, h("div", { class: "tft-search big" }, icon("search"), search), h("span", { class: "dim" }, `${count} of ${lines.ranked.length} lines`)),
+    empty ? metaPulse() : null,
     holdCard(),
     proCard(),
     feederHints(),
@@ -621,12 +622,38 @@ function boardView(c) {
     c.traits.length ? traitList(c.traits) : null);
 }
 
+/** How tftflow's build for a carry does on the ladder: the matching
+ * three-item builds (any choice in flex slots), pooled. */
+function ladderBuildTag(cd, b) {
+  if (!cd) return null;
+  const combos = b.slots.reduce((acc, slot) => acc.flatMap((a) => slot.map((i) => [...a, i])), [[]]).map((x) => [...x].sort().join("+"));
+  const hits = cd.builds.filter((r) => combos.includes(r.key));
+  if (!hits.length) return h("span", { class: "tft-ladderchip", title: "This exact build is rare on the ladder (or the boards are too few)" }, "rarely built");
+  const n = hits.reduce((a, r) => a + r.est.n, 0);
+  const delta = hits.reduce((a, r) => a + r.delta * r.est.n, 0) / n;
+  const z = hits.reduce((a, r) => a + r.z * r.est.n, 0) / n;
+  return h("span", { class: "tft-ladderbuild", title: `On the ladder: ${n} boards with this build on ${unitName(cd.unit)}, against ${unitName(cd.unit)} with any items in this comp` }, "ladder ", deltaTag({ delta, z, est: { n } }), h("span", { class: "dim small" }, ` ${n}×`));
+}
+
 function buildsView(c) {
-  return c.carries.map((carry) => h("div", { class: "tft-carryfull" },
-    h("div", { class: "who" }, unitIco(carry.unit), h("b", {}, unitName(carry.unit)), carry.primary ? h("span", { class: "lab core" }, "main carry") : null),
-    h("div", { class: "builds" }, carry.builds.map((b) => h("div", { class: "tft-build" },
-      h("span", { class: "lbl dim" }, b.label || "Build"),
-      b.slots.map((slot) => h("span", { class: "slot" + (slot.length > 1 ? " flex" : ""), title: slot.length > 1 ? "Any of these" : "" }, slot.map((i) => itemIco(i)))))))));
+  const data = mt.compData[c.id];
+  const carryData = (u) => data && data.est.n >= 8 ? data.carries.find((k) => k.unit === u) : null;
+  return c.carries.map((carry) => {
+    const cd = carryData(carry.unit);
+    // The ladder's best full build, when it is not one of tftflow's.
+    const theirs = new Set(carry.builds.flatMap((b) => b.slots.reduce((acc, slot) => acc.flatMap((a) => slot.map((i) => [...a, i])), [[]]).map((x) => [...x].sort().join("+"))));
+    const best = cd && cd.builds.find((r) => r.delta < 0 && r.z <= -1 && !theirs.has(r.key));
+    return h("div", { class: "tft-carryfull" },
+      h("div", { class: "who" }, unitIco(carry.unit), h("b", {}, unitName(carry.unit)), carry.primary ? h("span", { class: "lab core" }, "main carry") : null),
+      h("div", { class: "builds" }, carry.builds.map((b) => h("div", { class: "tft-build" },
+        h("span", { class: "lbl dim" }, b.label || "Build"),
+        b.slots.map((slot) => h("span", { class: "slot" + (slot.length > 1 ? " flex" : ""), title: slot.length > 1 ? "Any of these" : "" }, slot.map((i) => itemIco(i)))),
+        ladderBuildTag(cd, b))),
+        best ? h("div", { class: "tft-build ladder-best" },
+          h("span", { class: "lbl up" }, "Ladder's best"),
+          best.key.split("+").map((i) => h("span", { class: "slot" }, itemIco(i))),
+          h("span", { class: "tft-ladderbuild" }, deltaTag(best), h("span", { class: "dim small" }, ` ${best.est.n}×`))) : null));
+  });
 }
 
 function componentMatrix(c) {
@@ -1274,6 +1301,7 @@ function unitCard(api) {
           : ` ${u.profile && u.profile.kind === "tank" ? "shield/heal" : "damage"} per 90 mana (2★)`)) : h("span", { class: "dim small" }, "not measured"),
       u.power.utility.map((k) => h("span", { class: "util" }, UTIL_NAMES[k] || k))) : null,
     u.traits.length ? h("div", { class: "tft-traits" }, u.traits.map((t) => h("span", { class: "tft-trait" }, traitIco(t, "sm"), traitName(t)))) : null,
+    unitLadderLine(api),
     h("div", { class: "stats" },
       stat("HP", fmt(st.hp)), stat("Mana", st.mana ? `${fmt(st.initial_mana)}/${fmt(st.mana)}` : "–"), stat("AD", fmt(st.damage)), stat("AS", fmt(st.attack_speed, 2)),
       stat("Range", fmt(st.range)), stat("Armor", fmt(st.armor)), stat("MR", fmt(st.magic_resist)), stat("Crit", st.crit_chance ? `${Math.round(st.crit_chance * 100)}%` : "–")),
@@ -1293,6 +1321,18 @@ function unitCard(api) {
       comps.length ? h("div", { class: "dim small" }, comps.slice(0, 4).map((c) => c.name).join(" · ") + (comps.length > 4 ? " …" : "")) : null,
       bis ? h("div", { class: "bis" }, h("span", { class: "dim small" }, "Best items"), bis.slots.map((sl) => h("span", { class: "slot" + (sl.length > 1 ? " flex" : "") }, sl.map((i) => itemIco(i, "sm"))))) : null),
     u.profile && u.profile.why && u.profile.why.length ? h("div", { class: "why dim small" }, `Category read from its role and ability (“${u.profile.why.join("”, “")}”).`) : null);
+}
+
+/** On a unit's card: how boards with it do on the ladder, and when 3-starred. */
+function unitLadderLine(api) {
+  const r = mt.view && mt.view.report;
+  if (!r || !r.boards) return null;
+  const f = r.units.find((x) => x.key === api);
+  const t3 = r.three_stars.find((x) => x.key === api);
+  if (!f && !t3) return null;
+  return h("div", { class: "ladder small" }, h("span", { class: "dim" }, "Ladder "),
+    f ? [h("span", {}, `on ${Math.round(f.freq * 100)}% of boards `), deltaTag(f)] : null,
+    t3 ? [h("span", { class: "dim" }, " · 3★ "), deltaTag(t3), h("span", { class: "dim" }, ` (${t3.est.n})`)] : null);
 }
 
 const UTIL_NAMES = { stun: "Stun", sunder: "Sunder", shred: "Shred", burn: "Burn", wound: "Wound", heal_allies: "Heals allies", shield_allies: "Shields allies", buff_allies: "Buffs allies",
@@ -1697,7 +1737,8 @@ function streamersView() {
 
   const sortBy = st.openerSort || "strong";
   // Strongest: average placement, pulled toward 4.5 when there are few games.
-  const score = (o) => o.avg_placement === null || o.avg_placement === undefined ? 9 : (o.avg_placement * o.games + 4.5 * 2) / (o.games + 2);
+  // Pulled toward 4.5 by six games' worth, so one lucky game can't top it.
+  const score = (o) => o.avg_placement === null || o.avg_placement === undefined ? 9 : (o.avg_placement * o.games + 4.5 * 6) / (o.games + 6);
   const openers = [...ov.openers].sort(sortBy === "strong" ? (a, b) => score(a) - score(b) : (a, b) => b.games - a.games);
   const openersCard = h("div", { class: "card tft-sec" },
     h("h3", {}, "Openers and what they became", h("span", { class: "r dim" }, `${vodGames} games read`)),
@@ -1913,6 +1954,24 @@ function confDot(conf) {
   return h("span", { class: "tft-conf " + conf, title: { low: "Few boards: leaning on tftflow", ok: "Enough boards to trust roughly", high: "Many boards" }[conf] });
 }
 
+/** Before a game (nothing entered): this patch on the ladder at a glance. */
+function metaPulse() {
+  const r = mt.view && mt.view.report;
+  if (!r || r.boards < 200) return null;
+  const sure = r.comps.filter((m) => comp(m.comp) && m.confidence !== "low");
+  const top = sure.slice(0, 5);
+  const rates = sure.map((m) => m.play_rate).sort((a, b) => a - b);
+  const median = rates.length ? rates[Math.floor(rates.length / 2)] : 0;
+  const gems = sure.filter((m) => m.est.hi < r.baseline && m.play_rate <= median).slice(0, 3);
+  const augs = r.augments.filter((x) => (x.adj ?? x.delta) < 0 && Math.abs(x.adj_z ?? x.z) >= 1.6).slice(0, 5);
+  return h("div", { class: "card tft-pulse" },
+    h("h3", {}, `This patch on the ladder`, h("span", { class: "r dim" }, `${r.patch || "all patches"} · ${r.boards.toLocaleString()} boards`, h("button", { class: "ghost", onclick: () => setLinesView("ladder") }, "All comps"))),
+    h("div", { class: "cols" },
+      h("div", {}, h("div", { class: "dim small" }, "Best comps"), h("div", { class: "tft-held" }, top.map((m) => compChip(m.comp, m.est.shrunk.toFixed(2))))),
+      gems.length ? h("div", {}, h("div", { class: "dim small" }, "Strong and uncontested"), h("div", { class: "tft-held" }, gems.map((m) => compChip(m.comp, `${(m.play_rate * 100).toFixed(1)}%`)))) : null,
+      augs.length ? h("div", {}, h("div", { class: "dim small" }, "Augments that help most"), h("div", { class: "tft-held" }, augs.map((x) => h("span", { class: "tft-chip static" }, augIco(x.key, "sm"), augName(x.key), " ", deltaTag({ ...x, delta: x.adj ?? x.delta, z: x.adj_z ?? x.z }))))) : null));
+}
+
 /** On a line card: how the comp does on the ladder. */
 function ladderChip(id) {
   const m = metaOf(id);
@@ -1968,6 +2027,11 @@ function ladderView() {
     h("h3", {}, title), h("p", { class: "dim small" }, note),
     list.length ? list.slice(0, 5).map((m) => h("div", { class: "row" }, compChip(m.comp), h("span", { class: "dim small" }, `tftflow ${m.flow_tier} → ladder ${m.data_tier}`), h("span", { class: "num" }, m.est.shrunk.toFixed(2)), h("span", { class: "dim small" }, `${m.est.n} boards`))) : h("p", { class: "dim small" }, "None with enough boards."));
   const rows = r.comps.filter((m) => comp(m.comp));
+  // Play rates: what counts as little or much played this patch.
+  const rates = rows.map((m) => m.play_rate).sort((a, b) => a - b);
+  const median = rates.length ? rates[Math.floor(rates.length / 2)] : 0;
+  const gems = rows.filter((m) => sure(m) && m.est.hi < r.baseline && m.play_rate <= median).sort((a, b) => a.est.shrunk - b.est.shrunk);
+  const traps = rows.filter((m) => sure(m) && m.est.lo > r.baseline && m.play_rate > median).sort((a, b) => b.play_rate - a.play_rate);
   const table = h("div", { class: "card tft-sec" },
     h("h3", {}, "Comps on the ladder", h("span", { class: "r dim" }, "sorted by average placement, adjusted for sample size; bars show the 90% range")),
     h("table", { class: "tft-table tft-ladder" },
@@ -1985,7 +2049,9 @@ function ladderView() {
   return h("div", { class: "tft-entries" }, ladderBar(),
     h("div", { class: "tft-callouts" },
       callout("Better than tftflow says", under, "up", "Ladder results two or more tiers above tftflow's."),
-      callout("Worse than tftflow says", over, "down", "Ladder results two or more tiers below tftflow's.")),
+      callout("Worse than tftflow says", over, "down", "Ladder results two or more tiers below tftflow's."),
+      callout("Strong and uncontested", gems, "up", "Surely above average, and played less than most comps: easier to hit in a lobby."),
+      callout("Popular but losing", traps, "down", "Played more than most, and surely below average: often contested and over-forced.")),
     table);
 }
 
