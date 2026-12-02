@@ -89,11 +89,76 @@ function removeOne(list, api) {
   if (i >= 0) list.splice(i, 1);
 }
 
+/** The TFT page's sections, by what you are doing: playing a game,
+ * looking things up, going over your own games, following the meta. */
+const TFT_GROUPS = [
+  { id: "play", label: "Play", icon: "target", hint: "During a game: lines for what you have, and shop tags",
+    tabs: [["lines", "Lines", "Lines ranked for what you have, stage 1 holds and what top players did"], ["tags", "Shop tags", "Units to frame in the shop"]] },
+  { id: "learn", label: "Learn", icon: "book", hint: "Units, tier lists, traits, packages and feeders",
+    tabs: [["units", "Units", "Every unit with its category and utility, editable"], ["tiers", "Tier lists", "Units by strength per 90 mana, at 2 stars"], ["traits", "Traits", "Every trait with its scope and kind"], ["packages", "Packages", "3-4 units that work together, and the comps they go in"], ["feeders", "Feeders", "Early boards that play into real lines"]] },
+  { id: "improve", label: "Improve", icon: "trend", hint: "Your games against top players, sessions and LP",
+    tabs: [["review", "Review", "Where you lose placements, leveling, sessions and LP"], ["history", "History", "Your games from Riot's API"]] },
+  { id: "meta", label: "Meta", icon: "signal", hint: "Top players' openers, leveling and augments, and the ladder",
+    tabs: [["streamers", "Streamers", "Tracked players: openers, leveling, augments, what changed"], ["explorer", "Explorer", "Every board from the ladder, filtered"]] },
+];
+const groupOf = (view) => TFT_GROUPS.find((g) => g.tabs.some(([v]) => v === view)) || TFT_GROUPS[0];
+// The last tab opened in each group.
+lines.lastTab = loadPref("tftLastTab", {});
+
 function setLinesView(v) {
   lines.view = v;
   lines.detail = null;
+  lines.lastTab[groupOf(v).id] = v;
   savePref("tftView", v);
+  savePref("tftLastTab", lines.lastTab);
   renderLines();
+}
+
+function setLinesGroup(id) {
+  const g = TFT_GROUPS.find((x) => x.id === id);
+  setLinesView(lines.lastTab[id] && g.tabs.some(([v]) => v === lines.lastTab[id]) ? lines.lastTab[id] : g.tabs[0][0]);
+}
+
+/** A small count or marker on a tab. */
+function tabBadge(v) {
+  const d = lines.data;
+  if (!d) return null;
+  const n = v === "packages" || v === "feeders" ? lines.analysis && lines.analysis[v].length
+    : v === "tags" ? Object.keys(taggedUnits()).length
+    : v === "streamers" ? st.view && st.view.players.length
+    : null;
+  if (v === "review" && rv.tilt) return h("span", { class: "tft-tab-dot warn", title: rv.tilt });
+  if (v === "streamers" && (st.sync || st.watch)) return h("span", { class: "tft-tab-dot live", title: "Collecting…" });
+  return n ? h("span", { class: "cnt" }, n) : null;
+}
+
+/** The page header: title and data source, the four groups, and the
+ * current group's tabs. */
+function linesHeader() {
+  const d = lines.data;
+  const group = groupOf(lines.view);
+  const updated = d ? new Date(d.fetched_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  const actions = [];
+  if (group.id === "play" || group.id === "learn") {
+    actions.push(h("button", { class: "ghost", disabled: lines.loading, title: "Fetch comps again from tftflow.com", onclick: () => openLines(true) }, icon("refresh"), lines.loading ? "Loading…" : "Refresh comps"));
+  }
+  if (group.id === "play") {
+    const inv = lines.inv;
+    const n = inv.components.length + inv.items.length + inv.units.length + inv.augments.length + inv.conditions.length;
+    actions.push(h("button", { class: "primary", disabled: !d || !n, title: "Clear what you have for a new game", onclick: () => { changeInv((i) => { i.components = []; i.items = []; i.units = []; i.augments = []; i.conditions = []; }); lines.detail = null; lines.showHold = false; } }, "New game"));
+  }
+  return h("header", { class: "tft-head" },
+    h("div", { class: "tft-head-top" },
+      h("div", { class: "tft-title" },
+        h("h1", {}, "TFT"),
+        d ? h("span", { class: "tft-source" }, h("b", {}, d.set.replace(/^TFTSet/, "Set ")), ` · ${d.comps.length} comps · tftflow, ${updated}`) : null),
+      h("div", { class: "tft-actions" }, actions)),
+    h("nav", { class: "tft-groups" }, TFT_GROUPS.map((g) => h("button", { class: "tft-group" + (g.id === group.id ? " active" : ""), title: g.hint, onclick: () => setLinesGroup(g.id) },
+      icon(g.icon), h("span", { class: "lbl" }, g.label),
+      g.tabs.some(([v]) => v === "review") && rv.tilt ? h("span", { class: "tft-tab-dot warn" }) : null,
+      g.tabs.some(([v]) => v === "streamers") && (st.sync || st.watch) ? h("span", { class: "tft-tab-dot live" }) : null))),
+    h("nav", { class: "tft-tabs" }, group.tabs.map(([v, label, hint]) => h("button", { class: lines.view === v ? "active" : "", title: hint, onclick: () => setLinesView(v) }, label, tabBadge(v))),
+      h("span", { class: "tft-tabs-hint dim small" }, (group.tabs.find(([v]) => v === lines.view) || [])[2] || "")));
 }
 
 function openComp(id) {
@@ -1287,12 +1352,9 @@ async function saveUnitEdit(api, edit) {
 }
 
 function unitsView() {
-  const mode = lines.unitsMode || "table";
-  const modes = h("div", { class: "seg" }, [["table", "Units"], ["tiers", "Tier lists"], ["traits", "Traits"]].map(([k, l]) =>
-    h("button", { class: mode === k ? "active" : "", onclick: () => { lines.unitsMode = k; renderLines(); } }, l)));
-  if (mode === "tiers") return h("div", { class: "tft-entries" }, modes, tierListsView());
-  if (mode === "traits") return h("div", { class: "tft-entries" }, modes, traitsTableView());
-  return h("div", { class: "tft-entries" }, modes, unitsTableView());
+  if (lines.view === "tiers") return h("div", { class: "tft-entries" }, tierListsView());
+  if (lines.view === "traits") return h("div", { class: "tft-entries" }, traitsTableView());
+  return h("div", { class: "tft-entries" }, unitsTableView());
 }
 
 /** Utility tags as chips (× removes) and a list to add one. */
@@ -1814,17 +1876,7 @@ function renderLines() {
   const box = $("lines");
   if (!box) return;
   const d = lines.data;
-  const updated = d ? new Date(d.fetched_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["units", "Units"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"], ["review", "Review"], ["explorer", "Explorer"], ["streamers", "Streamers"]].map(([v, label]) =>
-    h("button", { class: lines.view === v ? "active" : "", onclick: () => setLinesView(v) }, label,
-      d && lines.analysis && (v === "packages" || v === "feeders") ? h("span", { class: "dim" }, ` ${lines.analysis[v].length}`) : null,
-      v === "tags" && d ? h("span", { class: "dim" }, ` ${Object.keys(taggedUnits()).length}`) : null)));
-  const head = h("div", { class: "page-head" },
-    h("h1", {}, "TFT lines"), tabs,
-    d ? h("span", { class: "pill", title: `tftflow.com, updated ${updated}` }, `${d.set.replace(/^TFTSet/, "Set ")} · ${d.comps.length} comps`) : null,
-    h("span", { style: "margin-left:auto;display:flex;gap:6px" },
-      h("button", { class: "ghost", disabled: lines.loading, onclick: () => openLines(true) }, lines.loading ? "Loading…" : "Refresh comps"),
-      h("button", { disabled: !d, onclick: () => changeInv((inv) => { inv.components = []; inv.items = []; inv.units = []; inv.augments = []; inv.conditions = []; }) }, "New game")));
+  const head = linesHeader();
   if (!d) {
     box.replaceChildren(head, h("div", { class: "card" },
       lines.error ? h("p", { class: "down" }, lines.error) : h("p", {}, lines.loading ? "Loading comps from tftflow.com…" : ""),
@@ -1841,7 +1893,7 @@ function renderLines() {
   else if (lines.view === "tags") main = h("div", { class: "tft-full" }, tagsView(), credit);
   else if (lines.view === "history") main = h("div", { class: "tft-full wide" }, historyView());
   else if (lines.view === "explorer") main = h("div", { class: "tft-full wide" }, explorerView());
-  else if (lines.view === "units") main = h("div", { class: "tft-full wide" }, unitsView());
+  else if (lines.view === "units" || lines.view === "tiers" || lines.view === "traits") main = h("div", { class: "tft-full wide" }, unitsView());
   else if (lines.view === "streamers") main = h("div", { class: "tft-full wide" }, streamersView());
   else if (lines.view === "review") main = h("div", { class: "tft-full wide" }, reviewView());
   else if (lines.detail !== null) main = h("div", { class: "tft-full wide" }, compDetail(lines.detail), credit);
