@@ -343,6 +343,55 @@ function craftablePicker() {
       row.map((i) => countSlot(i, "items", counts[i.api]))))));
 }
 
+/** The comps each item raises the tier of (tftflow's conditions). */
+function tierRaisers() {
+  const by = {};
+  for (const c of lines.data.comps) {
+    const keys = new Set([...c.conditions.flatMap((g) => g.entries.filter((e) => e.kind === "Item").map((e) => e.key)), ...c.strong.filter((x) => x.kind === "Item").map((x) => x.api)]);
+    for (const k of keys) (by[k] = by[k] || []).push(c.name);
+  }
+  return by;
+}
+
+/** Emblems, artifacts and radiants as icon grids, the ones that raise a
+ * comp's tier first and marked. */
+function specialPicker() {
+  const d = lines.data;
+  const raises = tierRaisers();
+  const counts = countsOf(lines.inv.items);
+  const q = (lines.itemQuery || "").trim().toLowerCase();
+  const all = Object.values(d.items).filter((i) => !i.api.includes("_Component_") && !/Consumable|CHANGEME/i.test(i.api) && i.name);
+  const kind = (i) => /Emblem/i.test(i.api) || /Emblem/.test(i.name) ? "emblem" : /Artifact/i.test(i.api) ? "artifact" : /Radiant/i.test(i.api) || /Radiant/.test(i.name) ? "radiant" : null;
+  // Other items comps mention that aren't plain component items.
+  const craftable = (i) => i.recipe.length === 2 && i.recipe.every((r) => r.includes("_Component_") && !/Spatula|FryingPan/.test(r));
+  const mentionedItems = mentioned().items;
+  const kindOf = (i) => kind(i) || (!craftable(i) && mentionedItems.has(i.api) ? "other" : null);
+  const groups = [["emblem", "Emblems"], ["artifact", "Artifacts"], ["radiant", "Radiants"], ["other", "Other"]].map(([k, label]) => {
+    const list = all.filter((i) => kindOf(i) === k && (!q || i.name.toLowerCase().includes(q)))
+      .sort((a, b) => (raises[b.api] || []).length - (raises[a.api] || []).length || a.name.localeCompare(b.name));
+    return [label, list];
+  }).filter(([, l]) => l.length);
+  const held = lines.inv.items.filter((a) => { const i = d.items[a]; return i && kindOf(i); }).length;
+  const slot = (i) => {
+    const r = raises[i.api] || [];
+    const n = counts[i.api];
+    const makes = holdsRecipe(lines.inv, i);
+    return h("button", {
+      class: "tft-slot" + (n ? " on" : "") + (makes ? " makes" : "") + (r.length ? " raises" : ""),
+      title: `${i.name}${n ? ` (${n})` : ""}${r.length ? `\nRaises the tier of ${r.join(", ")}` : ""}${makes ? `\nClick to make it from your ${i.recipe.map(itemName).join(" + ")}` : ""}`,
+      onclick: () => changeInv((inv) => addItem(inv, i)),
+      oncontextmenu: (e) => { e.preventDefault(); changeInv((inv) => removeItem(inv, i.api)); },
+    }, tftImg(i.icon, i.name), n ? h("span", { class: "n" }, n) : null, r.length ? h("span", { class: "up-badge" }, `▲${r.length}`) : null);
+  };
+  const filter = h("input", { type: "text", id: "tft-special-q", placeholder: "Filter…", value: lines.itemQuery || "",
+    oninput: (e) => { lines.itemQuery = e.target.value; const pos = e.target.selectionStart; renderLines(); const el = $("tft-special-q"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } });
+  return pickSection("Emblems, artifacts, radiants", held, "▲ raises comps' tier · right-click removes",
+    h("div", { class: "tft-search" }, icon("search"), filter),
+    groups.map(([label, list]) => h("div", { class: "tft-special" },
+      h("div", { class: "dim small cap" }, label, h("span", { class: "dim" }, ` ${list.length}`)),
+      h("div", { class: "tft-grid special" }, list.map(slot)))));
+}
+
 /** A search box with suggestions, and the picks as removable chips. */
 function searchPicker(title, list, options, queryKey, iconOf, nameOf, hint) {
   const results = h("div", { class: "tft-results" });
@@ -412,8 +461,6 @@ function conditionsPicker(custom) {
 function havePanel() {
   const d = lines.data;
   const m = mentioned();
-  const craftable = new Set(Object.values(d.items).filter((i) => i.recipe.length === 2 && i.recipe.every((r) => !/Spatula|FryingPan/.test(r))).map((i) => i.api));
-  const special = Object.values(d.items).filter((i) => !i.api.includes("_Component_") && !craftable.has(i.api) && (i.recipe.length === 2 || m.items.has(i.api))).map((i) => i.api);
   const augments = [...m.augments].filter((a) => d.augments[a]);
   const inv = lines.inv;
   const total = inv.components.length + inv.items.length + inv.units.length + inv.augments.length + inv.conditions.length;
@@ -425,7 +472,7 @@ function havePanel() {
     h("div", { class: "tft-have-body" },
       componentsPicker(),
       craftablePicker(),
-      searchPicker("Artifacts, emblems, radiants", "items", special, "itemQuery", (a) => itemIco(a, "sm"), itemName),
+      specialPicker(),
       unitsPicker(),
       searchPicker("Augments", "augments", augments, "augmentQuery", (a) => augIco(a, "sm"), augName),
       conditionsPicker(m.custom)));
