@@ -10,6 +10,7 @@ mod update;
 mod commands;
 mod overlay_proc;
 mod replay_window;
+mod shop_reader;
 
 use engine::overlay::Phase;
 use engine::real::GameRecorder;
@@ -62,6 +63,8 @@ pub struct AppState {
     /// The Explorer's collector is running; set `tft_collect_stop` to stop it.
     pub tft_collecting: std::sync::atomic::AtomicBool,
     pub tft_collect_stop: std::sync::atomic::AtomicBool,
+    /// The TFT shop reader is running (cleared to stop it).
+    pub tft_shop_reading: std::sync::atomic::AtomicBool,
     /// Icons for the Lines page are being downloaded.
     pub tft_images: std::sync::atomic::AtomicBool,
     commands: Mutex<Sender<Command>>,
@@ -220,6 +223,7 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                         replay_window::destroy(&app);
                         in_match = false;
                         tft_match = false;
+                        app.state::<AppState>().tft_shop_reading.store(false, std::sync::atomic::Ordering::SeqCst);
                         {
                             let state = app.state::<AppState>();
                             let mut st = state.status.lock().unwrap();
@@ -233,9 +237,11 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                             set_status("Idle");
                         }
                     }
-                    Phase::InGame if tft_match => {}
+                    // TFT: no rank or gold panels and no replays; the overlay
+                    // only frames tagged units in the shop, when that is on.
+                    Phase::InGame if tft_match && !current_settings(&app.state::<AppState>()).tft_shop_highlight => {}
                     Phase::Loading | Phase::InGame => {
-                        if phase == Phase::InGame && current_settings(&app.state::<AppState>()).replay.enabled {
+                        if phase == Phase::InGame && !tft_match && current_settings(&app.state::<AppState>()).replay.enabled {
                             replay_window::prepare(&app);
                         }
                         if OVERLAY_ENABLED && overlay.is_none() && !overlay_stale {
@@ -280,6 +286,9 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                     st.since = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
                 }
                 set_status(&if recording { format!("Recording — {champion}") } else { format!("In game (not recording) — {champion}") });
+                if tft && current_settings(&app.state::<AppState>()).tft_shop_highlight {
+                    shop_reader::start(app.clone());
+                }
                 log(&base_dir, &format!("match started as {champion}, recording: {recording}"));
                 let _ = register_hotkeys(&app, &app.state::<AppState>());
             }
@@ -486,6 +495,7 @@ fn main() {
         update: Mutex::new(None),
         tft: Mutex::new(None),
         tft_images: std::sync::atomic::AtomicBool::new(false),
+        tft_shop_reading: std::sync::atomic::AtomicBool::new(false),
         tft_pool: Mutex::new(None),
         tft_collecting: std::sync::atomic::AtomicBool::new(false),
         tft_collect_stop: std::sync::atomic::AtomicBool::new(false),

@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+pub mod screen_text;
 pub mod sync;
 #[cfg(windows)]
 mod win;

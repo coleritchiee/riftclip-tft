@@ -1949,6 +1949,11 @@ function renderSettings(info) {
       field("Mark a fight", "During a TFT game. Riftclip records TFT without reading anything from the game, so fights are marked by hand.", h("input", { type: "text", id: "s-tft-fight", value: s.hotkeys.tft_fight })),
       field("Mark roll-downs and XP buys", "From your own D and F presses (TFT's default reroll and buy-XP keys), watched without taking them: three or more rerolls in a row mark a roll-down, F more than once in a row marks an XP buy. Clicking the shop's buttons is not seen.", check("s-tft-keys", s.tft_key_marks)),
       field("Riot API key", "From developer.riotgames.com, for your TFT match history and the Explorer (as tactics.tools does). A development key expires after 24 hours; a personal API key does not. Kept only in Riftclip's database on this computer.", h("input", { type: "password", id: "s-riot-key", value: s.riot_api_key || "", placeholder: "RGAPI-…", autocomplete: "off" })),
+      field("Frame tagged units in the shop", "Reads the five shop cards' names off the screen while a TFT game runs (Windows' text recognition; nothing is read from the game) and frames the units in Lines > Shop tags. Needs the game in Borderless mode and the overlay.", check("s-shop", s.tft_shop_highlight)),
+      field("Outline the shop cards", "To line them up with your screen; turn off when they fit. Without a game: riftclip-overlay.exe --demo-shop.", check("s-shop-outline", s.tft_shop_outline), true),
+      field("Shop position (% of the screen)", "First card's left edge and top, distance between cards, card width and height. The defaults fit 16:9.",
+        h("span", { class: "shop-nums" }, [["x", "left"], ["y", "top"], ["step", "step"], ["width", "width"], ["height", "height"]].map(([k, l]) =>
+          h("label", {}, l, " ", num("s-shop-" + k, ((s.tft_shop || {})[k] * 100).toFixed(2), 0, 100, 0.01)))), true),
       field("Your Riot ID", null, h("input", { type: "text", id: "s-riot-id", value: s.riot_id || "", placeholder: "Name#TAG" })),
       field("Server", null, h("select", { id: "s-riot-platform" }, ["NA1", "EUW1", "EUN1", "KR", "JP1", "BR1", "LA1", "LA2", "OC1", "TR1", "RU", "ME1", "PH2", "SG2", "TH2", "TW2", "VN2"].map((p) => h("option", { value: p, selected: (s.riot_platform || "NA1") === p }, p))))),
     card("Hotkey and tools",
@@ -1979,6 +1984,9 @@ $("settings-form").addEventListener("submit", async (e) => {
   s.hotkeys.tft_fight = $("s-tft-fight").value.trim() || "F6";
   s.tft_key_marks = $("s-tft-keys").checked;
   s.riot_api_key = $("s-riot-key").value.trim();
+  s.tft_shop_highlight = $("s-shop").checked;
+  s.tft_shop_outline = $("s-shop-outline").checked;
+  s.tft_shop = Object.fromEntries(["x", "y", "step", "width", "height"].map((k) => [k, Number($("s-shop-" + k).value) / 100]));
   s.riot_id = $("s-riot-id").value.trim();
   s.riot_platform = $("s-riot-platform").value;
   s.overlay = { ...s.overlay, ranks_enabled: $("s-ov-ranks").checked, gold_enabled: $("s-ov-gold").checked, scale: n("s-ov-scale"),

@@ -22,6 +22,7 @@ league = { path = "../../crates/league" }
 library = { path = "../../crates/library", default-features = false }
 proto = { path = "../../crates/proto" }
 tft = { path = "../../crates/tft" }
+recorder = { path = "../../crates/recorder" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }

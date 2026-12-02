@@ -794,8 +794,8 @@ function tagsView() {
   const byTier = TIERS.map((tier) => [tier, lines.data.comps.filter((c) => (scoreOf(c.id) || c).tier === tier)]).filter(([, cs]) => cs.length);
   const singles = new Set(t.units);
   return h("div", { class: "tft-entries" },
-    h("p", { class: "dim" }, "Units to highlight in the shop during a game: tag as many comps and single units as you like, and save sets to switch between. ",
-      h("b", {}, "The in-game shop highlight is not built yet"), " (it needs your go-ahead: see the notes), so for now this is the list it will use, kept in the data folder (tftflow/shop_tags.json)."),
+    h("p", { class: "dim" }, "Units to frame in the shop during a game: tag as many comps and single units as you like, and save sets to switch between (kept in tftflow/shop_tags.json). ",
+      "Turn the frames on in Settings > Teamfight Tactics: Riftclip then reads the shop's names off the screen while a TFT game runs, never the game itself. Changes here apply within a few seconds, mid-game too."),
     h("div", { class: "card tft-sec" },
       h("h3", {}, `Tagged units (${taggedList.length})`,
         h("span", { class: "r", style: "display:flex;gap:6px" },

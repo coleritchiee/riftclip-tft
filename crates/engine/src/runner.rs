@@ -27,6 +27,8 @@ pub enum Command {
     MarkAs(String),
     /// A TFT key (D or F) went down; bursts become roll-down and XP marks.
     TftKey(TftKey),
+    /// Forward a message to the overlay (e.g. TFT's shop frames).
+    Overlay(proto::Message),
     /// Settings were changed in the database.
     ReloadSettings,
     /// The show-ranks key went down (`true`) or up (`false`).
@@ -381,6 +383,7 @@ impl Runner {
             match commands.recv_timeout(Duration::from_millis(200)) {
                 Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => break 'main,
                 Ok(Command::Mark) => on_update(Update::Marked(self.engine.mark())),
+                Ok(Command::Overlay(m)) => on_update(Update::Overlay(m)),
                 Ok(Command::MarkAs(text)) => on_update(Update::Marked(self.engine.mark_as(&text, None))),
                 Ok(Command::TftKey(key)) => {
                     if let (true, Some(t)) = (self.engine.in_tft(), self.engine.match_time()) {
@@ -551,7 +554,9 @@ impl Runner {
                 };
                 if phase != overlay.phase() {
                     on_update(Update::Phase(phase));
-                    overlay_out!(overlay.set_phase(phase, now()));
+                    if game_kind != Some(GameKind::Tft) {
+                        overlay_out!(overlay.set_phase(phase, now()));
+                    }
                     if phase == Phase::Idle {
                         client_players.clear();
                         client_requested = false;
@@ -609,7 +614,9 @@ impl Runner {
                     }
                 }
             }
-            overlay_out!(overlay.tick(now()));
+            if game_kind != Some(GameKind::Tft) {
+                overlay_out!(overlay.tick(now()));
+            }
         }
 
         stop_watchers.store(true, std::sync::atomic::Ordering::Relaxed);

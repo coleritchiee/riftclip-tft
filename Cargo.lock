@@ -4291,6 +4291,7 @@ dependencies = [
  "league",
  "library",
  "proto",
+ "recorder",
  "serde",
  "serde_json",
  "tauri",

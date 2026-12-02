@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// Raised whenever the messages change, so the app can tell when
 /// `riftclip-overlay` was built from older code (`riftclip-overlay --protocol`
 /// prints it).
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -28,6 +28,24 @@ pub enum Message {
         #[serde(default)]
         scoreboard: Scoreboard,
     },
+    /// TFT's shop: the five cards, which hold a tagged unit (framed), and
+    /// whether to outline every card (to line the cards up in Settings).
+    Shop {
+        slots: Vec<ShopSlot>,
+        #[serde(default)]
+        outline: bool,
+    },
+}
+
+/// One shop card, as fractions of the screen.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShopSlot {
+    /// x, y, width, height.
+    pub rect: (f32, f32, f32, f32),
+    pub tagged: bool,
+    /// The unit read there, if any.
+    pub name: String,
 }
 
 /// Where the gold numbers go on League's Tab scoreboard, as fractions of the

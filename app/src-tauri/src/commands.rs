@@ -820,7 +820,19 @@ fn tft_tags_file(state: &AppState) -> std::path::PathBuf {
 /// (`tftflow/shop_tags.json`).
 #[tauri::command]
 pub fn tft_get_tags(state: State<AppState>) -> tft::shop::ShopTags {
-    std::fs::read_to_string(tft_tags_file(&state)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    read_tft_tags(&state)
+}
+
+pub fn read_tft_tags(state: &AppState) -> tft::shop::ShopTags {
+    std::fs::read_to_string(tft_tags_file(state)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// The comps for the shop reader: as loaded by the window, else from the cache.
+pub fn tft_dataset(state: &AppState) -> Option<tft::Dataset> {
+    if let Some(d) = state.tft.lock().unwrap().clone() {
+        return Some(d);
+    }
+    tft::fetch::load(&tft_dir(state), false).ok()
 }
 
 #[tauri::command]

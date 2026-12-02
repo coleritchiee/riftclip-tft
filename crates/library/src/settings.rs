@@ -172,6 +172,30 @@ pub struct AppSettings {
     pub riot_id: String,
     /// The player's server (platform), e.g. "NA1", "EUW1", "KR".
     pub riot_platform: String,
+    /// Frame tagged units in TFT's shop (reads the shop's names off the
+    /// screen while a TFT game runs). Off unless turned on.
+    pub tft_shop_highlight: bool,
+    /// Outline all five shop cards, to line them up.
+    pub tft_shop_outline: bool,
+    pub tft_shop: ShopLayout,
+}
+
+/// Where TFT's shop is, as fractions of the screen: the first card's left
+/// edge and top, the distance between cards and a card's size (16:9 defaults).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShopLayout {
+    pub x: f32,
+    pub y: f32,
+    pub step: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Default for ShopLayout {
+    fn default() -> Self {
+        ShopLayout { x: 0.2505, y: 0.858, step: 0.1051, width: 0.101, height: 0.134 }
+    }
 }
 
 impl Default for AppSettings {
@@ -198,6 +222,9 @@ impl Default for AppSettings {
             riot_api_key: String::new(),
             riot_id: String::new(),
             riot_platform: "NA1".into(),
+            tft_shop_highlight: false,
+            tft_shop_outline: false,
+            tft_shop: ShopLayout::default(),
         }
     }
 }

@@ -179,6 +179,31 @@ pub fn draw(ctx: &egui::Context, state: &State, emblems: &Emblems) {
     if state.gold_visible() {
         gold_on_scoreboard(ctx, state, screen);
     }
+    if state.shop_visible() {
+        shop_frames(ctx, state, screen);
+    }
+}
+
+/// A gold frame around each shop card holding a tagged unit; with outlines
+/// on, a thin frame around every card.
+fn shop_frames(ctx: &egui::Context, state: &State, screen: egui::Rect) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("tft-shop")));
+    let zoom = ctx.zoom_factor().max(0.1);
+    for slot in &state.shop {
+        let (x, y, w, h) = slot.rect;
+        // The drawing area is in points; the fractions are of the screen.
+        let r = egui::Rect::from_min_size(
+            egui::pos2(screen.left() + screen.width() * x, screen.top() + screen.height() * y),
+            egui::vec2(screen.width() * w, screen.height() * h),
+        );
+        if slot.tagged {
+            let gold = egui::Color32::from_rgb(255, 196, 64);
+            painter.rect_stroke(r.expand(2.0 / zoom), 6.0, egui::Stroke::new(4.0 / zoom, gold), egui::StrokeKind::Outside);
+            painter.text(r.left_top() + egui::vec2(6.0, 4.0) / zoom, egui::Align2::LEFT_TOP, "★", egui::FontId::proportional(16.0 / zoom), gold);
+        } else if state.shop_outline {
+            painter.rect_stroke(r, 4.0, egui::Stroke::new(1.5 / zoom, egui::Color32::from_rgb(200, 210, 225)), egui::StrokeKind::Inside);
+        }
+    }
 }
 
 /// Sample content for `--demo`.

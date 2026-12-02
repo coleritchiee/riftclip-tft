@@ -8,6 +8,7 @@
 //!   riftclip-overlay          normal mode, driven by the app
 //!   riftclip-overlay --demo        show the rank panel with sample data
 //!   riftclip-overlay --demo-gold   show sample gold numbers where the scoreboard rows are
+//!   riftclip-overlay --demo-shop   outline TFT's five shop cards and frame two of them
 //!   --transparency colorkey|alpha|none   how the see-through background is made
 //!   --log FILE                           write a diagnostic log
 //!   --protocol                           print the message version and exit
@@ -52,6 +53,9 @@ pub struct State {
     /// Ranked emblem files by tier, and whether they changed since loaded.
     pub emblem_files: Vec<(String, String)>,
     pub emblems_changed: bool,
+    /// TFT shop cards, and whether every card is outlined.
+    pub shop: Vec<proto::ShopSlot>,
+    pub shop_outline: bool,
 }
 
 impl State {
@@ -77,7 +81,16 @@ impl State {
                 self.scoreboard = scoreboard;
                 self.scale = scale.clamp(0.5, 3.0);
             }
+            Message::Shop { slots, outline } => {
+                self.shop = slots;
+                self.shop_outline = outline;
+            }
         }
+    }
+
+    /// Something to draw over TFT's shop.
+    pub fn shop_visible(&self) -> bool {
+        self.shop_outline || self.shop.iter().any(|s| s.tagged)
     }
 
     /// Gold numbers are drawn only while the scoreboard is up.
@@ -86,7 +99,7 @@ impl State {
     }
 
     fn anything_visible(&self) -> bool {
-        self.show_ranks || self.gold_visible()
+        self.show_ranks || self.gold_visible() || self.shop_visible()
     }
 }
 
@@ -183,7 +196,8 @@ fn main() -> eframe::Result {
     // --demo shows the rank panel; --demo-gold shows the scoreboard gold
     // numbers (always, so they can be lined up with the real scoreboard).
     let demo_gold = args.iter().any(|a| a == "--demo-gold");
-    let demo = demo_gold || args.iter().any(|a| a == "--demo");
+    let demo_shop = args.iter().any(|a| a == "--demo-shop");
+    let demo = demo_gold || demo_shop || args.iter().any(|a| a == "--demo");
     if let Some(path) = args.iter().position(|a| a == "--log").and_then(|i| args.get(i + 1)) {
         if let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = LOG.set(Mutex::new(file));
@@ -207,8 +221,15 @@ fn main() -> eframe::Result {
         if let Some(dir) = args.iter().position(|a| a == "--emblems").and_then(|i| args.get(i + 1)) {
             s.apply(Message::Emblems { files: emblem_files(std::path::Path::new(dir)) });
         }
-        s.show_ranks = !demo_gold;
+        s.show_ranks = !demo_gold && !demo_shop;
         s.show_gold = demo_gold;
+        if demo_shop {
+            // The default 16:9 layout (Settings > Teamfight Tactics can move it).
+            let slots = (0..5)
+                .map(|i| proto::ShopSlot { rect: (0.2505 + 0.1051 * i as f32, 0.858, 0.101, 0.134), tagged: i == 1 || i == 3, name: String::new() })
+                .collect();
+            s.apply(Message::Shop { slots, outline: true });
+        }
         println!("Showing demo panels. Press Ctrl+C in this window to close the overlay.");
     }
 
@@ -274,6 +295,7 @@ fn main() -> eframe::Result {
                             Message::Gold(g) => log(&format!("received gold: {} lanes, team {}", g.lanes.len(), g.team_diff)),
                             Message::Show { ranks, gold } => log(&format!("received show: ranks {ranks}, gold {gold}")),
                             Message::Config { .. } => log("received config"),
+                            Message::Shop { slots, outline } => log(&format!("received shop: {} tagged, outline {outline}", slots.iter().filter(|s| s.tagged).count())),
                         }
                         let visible = {
                             let mut s = thread_state.lock().unwrap();
