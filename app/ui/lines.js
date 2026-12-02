@@ -31,6 +31,7 @@ const lines = {
   historyBusy: false,
 };
 if (!Array.isArray(lines.inv.conditions)) lines.inv.conditions = [];
+if (!Array.isArray(lines.inv.contested)) lines.inv.contested = [];
 
 async function openLines(refresh) {
   if (lines.loading) return;
@@ -146,7 +147,7 @@ function linesHeader() {
   if (group.id === "play") {
     const inv = lines.inv;
     const n = inv.components.length + inv.items.length + inv.units.length + inv.augments.length + inv.conditions.length;
-    actions.push(h("button", { class: "primary", disabled: !d || !n, title: "Clear what you have for a new game", onclick: () => { changeInv((i) => { i.components = []; i.items = []; i.units = []; i.augments = []; i.conditions = []; }); lines.detail = null; lines.showHold = false; } }, "New game"));
+    actions.push(h("button", { class: "primary", disabled: !d || !(n + inv.contested.length), title: "Clear what you have for a new game", onclick: () => { changeInv((i) => { i.components = []; i.items = []; i.units = []; i.augments = []; i.conditions = []; i.contested = []; }); lines.detail = null; lines.showHold = false; } }, "New game"));
   }
   return h("header", { class: "tft-head" },
     h("div", { class: "tft-head-top" },
@@ -416,6 +417,7 @@ function reasonRow(r) {
     case "missing_required":
       return h("span", { class: "tft-r down" }, `Needs ${augName(r.api)}`);
     case "ladder":
+      if (r.kind === "contested") return h("span", { class: "tft-r ladder down", title: r.n ? `On the ladder this comp places ${r.delta.toFixed(2)} worse when another player in the lobby is on it (${r.n} boards)` : "Someone else is on it" }, `Contested${r.delta ? ` +${r.delta.toFixed(2)}` : ""}`);
       return h("span", { class: "tft-r ladder " + (r.delta < 0 ? "up" : "down"), title: `On the ladder, boards of this comp with it place ${Math.abs(r.delta).toFixed(2)} ${r.delta < 0 ? "better" : "worse"} than the comp's average (${r.n} boards)` },
         r.kind === "augment" ? augIco(r.api, "sm") : itemIco(r.api, "sm"), `${fmtDelta(r.delta)} here`);
   }
@@ -450,6 +452,8 @@ function lineCard(s) {
         h("h3", {}, c.name),
         h("div", { class: "dim" }, [c.econ, c.damage, `up to ${c.max_tier}`, pkgs.length ? `${pkgs.length} packages` : "", pivots.length ? `pivots: ${pivots.slice(0, 2).map((p) => comp(p.comp).name).join(", ")}` : ""].filter(Boolean).join(" · "))),
       ladderChip(c.id),
+      h("button", { class: "ghost tft-contest-btn" + (lines.inv.contested.includes(c.id) ? " on" : ""), title: "Someone else in the lobby is on this comp (you scouted it)",
+        onclick: (e) => { e.stopPropagation(); changeInv((i) => { i.contested = i.contested.includes(c.id) ? i.contested.filter((x) => x !== c.id) : [...i.contested, c.id]; }); } }, icon("users")),
       pro ? h("span", { class: "tft-probadge", title: "Tracked players went into this from boards like yours" }, `pros ×${pro[1]}${pro[2] ? ` · ${pro[2].toFixed(1)}` : ""}`) : null,
       h("div", { class: "fit", title: `Fit with what you have: items ${s.item_points.toFixed(1)} + units ${s.unit_points.toFixed(1)}` },
         h("span", { class: "num score" }, (s.item_points + s.unit_points).toFixed(1)), h("span", { class: "dim" }, "fit")),
@@ -1972,13 +1976,22 @@ function metaPulse() {
       augs.length ? h("div", {}, h("div", { class: "dim small" }, "Augments that help most"), h("div", { class: "tft-held" }, augs.map((x) => h("span", { class: "tft-chip static" }, augIco(x.key, "sm"), augName(x.key), " ", deltaTag({ ...x, delta: x.adj ?? x.delta, z: x.adj_z ?? x.z }))))) : null));
 }
 
+/** How a comp does when another player in the lobby plays it too. */
+function contestTag(m) {
+  if (!m.alone || !m.contested) return h("span", { class: "dim small" }, m.contest_rate ? `${Math.round(m.contest_rate * 100)}% shared` : "–");
+  const d = m.contested.shrunk - m.alone.shrunk;
+  const se = 2.291 * Math.sqrt(1 / (m.alone.n + 20) + 1 / (m.contested.n + 20));
+  return h("span", { class: "tft-contest", title: `Alone ${m.alone.shrunk.toFixed(2)} (${m.alone.n} boards); with another player on it ${m.contested.shrunk.toFixed(2)} (${m.contested.n}). Shared in ${Math.round(m.contest_rate * 100)}% of its games.` },
+    deltaTag({ delta: d, z: d / se, est: { n: m.contested.n } }), h("span", { class: "dim small" }, ` ${Math.round(m.contest_rate * 100)}%`));
+}
+
 /** On a line card: how the comp does on the ladder. */
 function ladderChip(id) {
   const m = metaOf(id);
   if (!m || m.est.n < 8) return null;
   const arrow = m.gap > 0 ? "↑" : m.gap < 0 ? "↓" : "";
   return h("span", { class: "tft-ladderchip" + (m.gap > 0 ? " up" : m.gap < 0 ? " down" : ""),
-    title: `On the ladder: ${m.est.shrunk.toFixed(2)} average over ${m.est.n} boards (${(m.play_rate * 100).toFixed(1)}% of boards). Ladder tier ${m.data_tier}, tftflow ${m.flow_tier}${m.blended !== m.flow_tier && mt.view.rank_by_ladder ? `; ranked as ${m.blended}` : ""}.` },
+    title: `On the ladder: ${m.est.shrunk.toFixed(2)} average over ${m.est.n} boards (${(m.play_rate * 100).toFixed(1)}% of boards). Ladder tier ${m.data_tier}, tftflow ${m.flow_tier}${m.blended !== m.flow_tier && mt.view.rank_by_ladder ? `; ranked as ${m.blended}` : ""}.${m.alone && m.contested ? ` Alone ${m.alone.shrunk.toFixed(2)}, with another player on it ${m.contested.shrunk.toFixed(2)}.` : ""}` },
     confDot(m.confidence), `${m.est.shrunk.toFixed(2)} · ${(m.play_rate * 100).toFixed(1)}%`, arrow ? h("b", {}, ` ${arrow}${m.data_tier}`) : null);
 }
 
@@ -2035,7 +2048,7 @@ function ladderView() {
   const table = h("div", { class: "card tft-sec" },
     h("h3", {}, "Comps on the ladder", h("span", { class: "r dim" }, "sorted by average placement, adjusted for sample size; bars show the 90% range")),
     h("table", { class: "tft-table tft-ladder" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Ladder"), h("th", {}, "tftflow"), h("th", {}, "Comp"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Win"), h("th", {}, "Played"), h("th", {}, `Since ${r.previous || "last patch"}`), h("th", {}, "Plan as"))),
+      h("thead", {}, h("tr", {}, h("th", {}, "Ladder"), h("th", {}, "tftflow"), h("th", {}, "Comp"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Win"), h("th", {}, "Played"), h("th", { title: "How much worse it does when another player in the lobby plays it too, and how often that happens" }, "Contested"), h("th", {}, `Since ${r.previous || "last patch"}`), h("th", {}, "Plan as"))),
       h("tbody", {}, rows.map((m) => h("tr", { class: m.est.n < 8 ? "thin" : "", onclick: () => { lines.view = "lines"; openComp(m.comp); } },
         h("td", {}, m.est.n >= 8 ? tierBadgeText(m.data_tier) : h("span", { class: "dim small" }, "–")),
         h("td", {}, tierBadgeText(m.flow_tier)),
@@ -2044,6 +2057,7 @@ function ladderView() {
         h("td", { class: "num" }, m.est.n ? pct(m.est.top4) : "–"),
         h("td", { class: "num" }, m.est.n ? pct(m.est.win) : "–"),
         h("td", { class: "num" }, `${(m.play_rate * 100).toFixed(1)}%`),
+        h("td", {}, contestTag(m)),
         h("td", { class: "num" }, m.trend ? h("span", { class: m.trend[0] < 0 ? "up" : "down" }, `${fmtDelta(m.trend[0])} · ${m.trend[1] >= 0 ? "+" : "−"}${Math.abs(m.trend[1] * 100).toFixed(1)}%`) : h("span", { class: "dim" }, "–")),
         h("td", {}, m.blended !== m.flow_tier ? tierBadgeText(m.blended) : h("span", { class: "dim small" }, "same")))))));
   return h("div", { class: "tft-entries" }, ladderBar(),
@@ -2110,7 +2124,12 @@ function ladderCompSection(c) {
   const listCard = (title, list, ico, name, note) => list.length ? h("div", { class: "tft-lcol" }, h("div", { class: "dim small" }, title, note ? ` · ${note}` : ""),
     list.map((x) => h("div", { class: "tft-lrow" }, h("span", { class: "tft-nm" }, ico(x.key), name(x.key)), deltaTag(x), h("span", { class: "dim small num" }, `${Math.round(x.freq * 100)}%`)))) : null;
   const lvl = d.levels.filter((x) => Number(x.key) >= 7);
+  const contest = m && m.alone && m.contested ? h("div", { class: "tft-contest-line" },
+    h("span", { class: "dim" }, "Alone "), h("b", { class: "num" }, m.alone.shrunk.toFixed(2)),
+    h("span", { class: "dim" }, " · with another player on it "), h("b", { class: "num" }, m.contested.shrunk.toFixed(2)), " ", contestTag(m),
+    h("span", { class: "dim small" }, m.contested.shrunk - m.alone.shrunk > 0.4 ? " — if someone else in the lobby is on it, pivot early." : " — holds up when shared.")) : null;
   return h("div", { class: "card tft-sec tft-ladder-comp" },
+    contest,
     h("h3", {}, "On the ladder", h("span", { class: "r dim" }, `${d.est.n} boards${mt.view && mt.view.report.patch ? ` on ${mt.view.report.patch}` : ""} · average ${d.est.shrunk.toFixed(2)}${m ? ` · ladder tier ${m.data_tier} (tftflow ${m.flow_tier})` : ""} · each figure against this comp's own average`)),
     carries.length ? h("div", { class: "tft-lcarries" }, carries) : null,
     h("div", { class: "tft-lcols" },

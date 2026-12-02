@@ -33,6 +33,10 @@ pub struct Inventory {
     /// (`custom:<id>:<unit>`), e.g. a unit unlocked.
     #[serde(default)]
     pub conditions: Vec<String>,
+    /// Comps (ids) another player in the lobby is going, as the player
+    /// scouted them.
+    #[serde(default)]
+    pub contested: Vec<u64>,
 }
 
 impl Inventory {

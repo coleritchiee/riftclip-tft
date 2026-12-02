@@ -160,6 +160,15 @@ pub struct CompMeta {
     pub confidence: String,
     /// Against the patch before: change in shrunk average and in play rate.
     pub trend: Option<(f64, f64)>,
+    /// Its boards with no other player in the lobby on the same comp, and
+    /// with at least one (the boards of a match share its id).
+    #[serde(default)]
+    pub alone: Option<Est>,
+    #[serde(default)]
+    pub contested: Option<Est>,
+    /// Share of its boards that had company.
+    #[serde(default)]
+    pub contest_rate: f64,
 }
 
 /// Comps, augments and units on the ladder.
@@ -251,6 +260,24 @@ pub fn report(pool: &[TftGame], data: &Dataset, patch: Option<&str>) -> Report {
         let bb = if bm.is_empty() { 4.5 } else { bm.iter().sum::<u32>() as f64 / bm.len() as f64 };
         comp_ests(&b).into_iter().map(|(c, pl)| (c, (Est::of(&pl, bb), pl.len() as f64 / total, bb))).collect::<BTreeMap<_, _>>()
     });
+    // Lobbies: how many boards of each comp each match had.
+    let mut lobby: BTreeMap<(&str, u64), u32> = BTreeMap::new();
+    for (g, c) in &boards {
+        if let Some(c) = c {
+            *lobby.entry((g.id.as_str(), *c)).or_default() += 1;
+        }
+    }
+    let mut split: BTreeMap<u64, (Vec<u32>, Vec<u32>)> = BTreeMap::new();
+    for (g, c) in &boards {
+        if let Some(c) = c {
+            let e = split.entry(*c).or_default();
+            if lobby[&(g.id.as_str(), *c)] > 1 {
+                e.1.push(g.placement);
+            } else {
+                e.0.push(g.placement);
+            }
+        }
+    }
     let mut comps: Vec<CompMeta> = data
         .comps
         .iter()
@@ -269,6 +296,9 @@ pub fn report(pool: &[TftGame], data: &Dataset, patch: Option<&str>) -> Report {
                 blended: blend(c.tier, data_tier, &est),
                 confidence: est.confidence().into(),
                 // Each patch against its own baseline.
+                alone: split.get(&c.id).filter(|s| s.0.len() as u32 >= MIN_GAMES).map(|s| Est::of(&s.0, baseline)),
+                contested: split.get(&c.id).filter(|s| s.1.len() as u32 >= MIN_GAMES).map(|s| Est::of(&s.1, baseline)),
+                contest_rate: split.get(&c.id).map_or(0.0, |s| s.1.len() as f64 / (s.0.len() + s.1.len()).max(1) as f64),
                 trend: before.as_ref().and_then(|b| b.get(&c.id)).filter(|(e, _, _)| e.n >= MIN_GAMES && est.n >= MIN_GAMES).map(|(e, r, bb)| ((est.shrunk - baseline) - (e.shrunk - bb), play_rate - r)),
             }
         })
@@ -520,6 +550,17 @@ pub fn add_ladder_evidence(lines: &mut [crate::rank::LineScore], r: &Report, inv
         };
         add("augment", r.comp_augments.get(&l.comp_id), &inv.augments);
         add("item", r.comp_items.get(&l.comp_id), &inv.items);
+        // Someone else in the lobby is on it: what that costs on the ladder
+        // (a placement when not known).
+        if inv.contested.contains(&l.comp_id) {
+            let m = r.comps.iter().find(|m| m.comp == l.comp_id);
+            let (cost, n) = match m.and_then(|m| Some((m.alone?, m.contested?))) {
+                Some((a, c)) => ((c.shrunk - a.shrunk).max(0.0), c.n),
+                None => (1.0, 0),
+            };
+            l.reasons.push(crate::rank::Reason::Ladder { kind: "contested".into(), api: String::new(), delta: cost, n });
+            l.item_points -= cost * 4.0;
+        }
     }
     crate::rank::sort_lines(lines);
 }
@@ -658,6 +699,35 @@ mod tests {
         let r2 = report(&p, &d, None);
         assert!((r2.baseline - r.baseline).abs() < 1e-9 && r2.matched < 0.6);
         assert_eq!(r2.comps.iter().map(|c| c.data_tier).collect::<Vec<_>>(), r.comps.iter().map(|c| c.data_tier).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn comps_do_worse_when_contested() {
+        // Lobbies of 8: guns alone place 2; two guns in a lobby place 5 and 6.
+        let d = data();
+        let mut p = Vec::new();
+        for m in 0..40u32 {
+            let contested = m % 2 == 0;
+            for k in 0..8u32 {
+                let gun = k == 0 || (contested && k == 1);
+                let place = if gun { if contested { 5 + k } else { 2 } } else { [1, 3, 4, 5, 6, 7, 8, 7][k as usize] };
+                let units = if gun { vec![unit("A", 2, &[]), unit("B", 2, &[]), unit("C", 2, &[]), unit("D", 2, &[])] } else { vec![unit("Z", 2, &[])] };
+                p.push(TftGame { id: format!("NA1_{m}"), patch: "16.4".into(), placement: place, units, ..Default::default() });
+            }
+        }
+        let r = report(&p, &d, None);
+        let g = r.comps.iter().find(|c| c.comp == 1).unwrap();
+        let (alone, contested) = (g.alone.unwrap(), g.contested.unwrap());
+        assert_eq!((alone.n, contested.n), (20, 40));
+        // Scouted as contested: the line drops.
+        let inv = crate::rank::Inventory { contested: vec![1], ..Default::default() };
+        let mut lines = crate::rank::rank(&d, &inv);
+        let before = lines.iter().find(|l| l.comp_id == 1).unwrap().item_points;
+        add_ladder_evidence(&mut lines, &r, &inv);
+        let guns = lines.iter().find(|l| l.comp_id == 1).unwrap();
+        assert!(guns.item_points < before - 5.0);
+        assert!(contested.shrunk - alone.shrunk > 1.5, "{alone:?} {contested:?}");
+        assert!((g.contest_rate - 40.0 / 60.0).abs() < 1e-9);
     }
 
     #[test]

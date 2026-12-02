@@ -954,3 +954,12 @@ button.util { padding: 1px 6px; }
 .tft-pulse { margin-bottom: 12px; }
 .tft-pulse .cols { display: flex; flex-direction: column; gap: 10px; }
 .tft-pulse h3 .r { display: inline-flex; align-items: center; gap: 8px; }
+.tft-contest { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.tft-contest-line { order: 2; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tft-ladder-comp > h3 { order: 1; }
+.tft-ladder-comp > :not(h3):not(.tft-contest-line) { order: 3; }
+.tft-contest-btn { padding: 4px 6px; opacity: .45; }
+.tft-contest-btn:hover { opacity: 1; }
+.tft-contest-btn.on { opacity: 1; color: var(--down); background: rgba(255, 91, 110, .12); }
+.tft-contest-btn .ico { width: 16px; height: 16px; }
+.tft-r.ladder.down { color: var(--down); }

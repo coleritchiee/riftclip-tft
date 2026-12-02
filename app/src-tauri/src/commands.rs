@@ -785,11 +785,10 @@ pub fn tft_rank(state: State<AppState>, inventory: tft::Inventory) -> Result<Vec
     let data = planning_data(&state).ok_or("The comps are not loaded yet.")?;
     let mut lines = tft::rank(&data, &inventory);
     // How the player's augments and items do in each comp on the ladder.
-    if crate::current_settings(&state).tft_rank_by_ladder {
-        let r = ladder_report(&state, None);
-        if r.boards >= 200 {
-            tft::meta::add_ladder_evidence(&mut lines, &r, &inventory);
-        }
+    // (Comps scouted as contested drop even without ladder data.)
+    let r = if crate::current_settings(&state).tft_rank_by_ladder { Some(ladder_report(&state, None)).filter(|r| r.boards >= 200) } else { None };
+    if r.is_some() || !inventory.contested.is_empty() {
+        tft::meta::add_ladder_evidence(&mut lines, &r.unwrap_or_default(), &inventory);
     }
     Ok(lines)
 }
