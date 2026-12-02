@@ -106,6 +106,7 @@ const TFT_GROUPS = [
 const groupOf = (view) => TFT_GROUPS.find((g) => g.tabs.some(([v]) => v === view)) || TFT_GROUPS[0];
 // The last tab opened in each group.
 lines.lastTab = loadPref("tftLastTab", {});
+lines.showSpecial = loadPref("tftShowSpecial", false);
 
 function setLinesView(v) {
   lines.view = v;
@@ -336,7 +337,7 @@ function craftablePicker() {
   const counts = countsOf(lines.inv.items);
   const held = craftable.filter((i) => counts[i.api]).length;
   const rows = comps.map((c, ci) => craftable.filter((i) => key(i)[0] === ci)).filter((r) => r.length);
-  return pickSection("Completed items", held ? lines.inv.items.filter((a) => craftable.some((i) => i.api === a)).length : 0, "click adds (using your components when you have them) · right-click removes",
+  return pickSection("Completed items", held ? lines.inv.items.filter((a) => craftable.some((i) => i.api === a)).length : 0, "click adds · right-click removes",
     h("div", { class: "tft-craft" }, rows.map((row) => h("div", { class: "row" },
       itemIco(row[0].recipe.find((r) => key(row[0])[0] === order.get(r)), "sm comp"),
       h("span", { class: "arrow" }, "›"),
@@ -383,10 +384,32 @@ function specialPicker() {
       oncontextmenu: (e) => { e.preventDefault(); changeInv((inv) => removeItem(inv, i.api)); },
     }, tftImg(i.icon, i.name), n ? h("span", { class: "n" }, n) : null, r.length ? h("span", { class: "up-badge" }, `▲${r.length}`) : null);
   };
+  const open = lines.showSpecial;
+  const toggle = h("button", { class: "ghost small tft-expand", onclick: () => { lines.showSpecial = !open; savePref("tftShowSpecial", lines.showSpecial); renderLines(); } },
+    open ? "Hide all" : `Show all ${groups.reduce((n, [, l]) => n + l.length, 0)}`, icon(open ? "chevl" : "chevr"));
+  const picked = lines.inv.items.map((a, i) => [a, i]).filter(([a]) => d.items[a] && kindOf(d.items[a]));
+  const chips = picked.length ? h("div", { class: "tft-held" }, picked.map(([a, i]) => h("button", { class: "tft-chip", title: "Remove", onclick: () => changeInv((inv) => removeItem(inv, a)) },
+    itemIco(a, "sm"), itemName(a), (raises[a] || []).length ? h("span", { class: "up small" }, ` ▲${raises[a].length}`) : null, h("span", { class: "x" }, "×")))) : null;
+  if (!open) {
+    // Collapsed: a search box with suggestions (tier raisers first), as before.
+    const results = h("div", { class: "tft-results" });
+    const draw = () => {
+      const qq = (lines.itemQuery || "").trim().toLowerCase();
+      const found = qq ? groups.flatMap(([, l]) => l).filter((i) => i.name.toLowerCase().includes(qq)).sort((a, b) => (raises[b.api] || []).length - (raises[a.api] || []).length).slice(0, 10) : [];
+      results.replaceChildren(...found.map((i) => h("button", { class: "ghost", title: (raises[i.api] || []).length ? `Raises the tier of ${raises[i.api].join(", ")}` : "",
+        onclick: () => { lines.itemQuery = ""; changeInv((inv) => addItem(inv, i)); } }, itemIco(i.api, "sm"), i.name, (raises[i.api] || []).length ? h("span", { class: "up small" }, ` ▲${raises[i.api].length}`) : null)));
+    };
+    const input = h("input", { type: "text", placeholder: "Search emblems, artifacts, radiants…", value: lines.itemQuery || "",
+      oninput: (e) => { lines.itemQuery = e.target.value; draw(); },
+      onkeydown: (e) => { if (e.key === "Enter") { const b = results.querySelector("button"); if (b) b.click(); } } });
+    draw();
+    return pickSection("Emblems, artifacts, radiants", held, "search, or show all",
+      h("div", { class: "tft-search-row" }, h("div", { class: "tft-search" }, icon("search"), input), toggle), results, chips);
+  }
   const filter = h("input", { type: "text", id: "tft-special-q", placeholder: "Filter…", value: lines.itemQuery || "",
     oninput: (e) => { lines.itemQuery = e.target.value; const pos = e.target.selectionStart; renderLines(); const el = $("tft-special-q"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } });
   return pickSection("Emblems, artifacts, radiants", held, "▲ raises comps' tier · right-click removes",
-    h("div", { class: "tft-search" }, icon("search"), filter),
+    h("div", { class: "tft-search-row" }, h("div", { class: "tft-search" }, icon("search"), filter), toggle),
     groups.map(([label, list]) => h("div", { class: "tft-special" },
       h("div", { class: "dim small cap" }, label, h("span", { class: "dim" }, ` ${list.length}`)),
       h("div", { class: "tft-grid special" }, list.map(slot)))));
