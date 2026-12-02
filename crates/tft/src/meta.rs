@@ -59,6 +59,18 @@ impl Est {
         }
     }
 
+    /// From a count and an average (as a stats site gives them), with the
+    /// same pull toward the prior. `top4` and `win` are shares.
+    pub fn from_summary(n: u32, avg: f64, top4: f64, win: f64, prior: f64) -> Est {
+        if n == 0 {
+            return Est { shrunk: prior, lo: 1.0, hi: 8.0, ..Default::default() };
+        }
+        let nf = n as f64;
+        let shrunk = (avg * nf + prior * PRIOR_GAMES) / (nf + PRIOR_GAMES);
+        let se = PLACEMENT_SD / (nf + PRIOR_GAMES).sqrt();
+        Est { n, avg, shrunk, lo: (shrunk - 1.645 * se).max(1.0), hi: (shrunk + 1.645 * se).min(8.0), top4, win }
+    }
+
     /// "low", "ok" or "high": how much to trust it.
     pub fn confidence(&self) -> &'static str {
         match self.n {
@@ -117,6 +129,11 @@ pub fn tier_of(shrunk: f64) -> Tier {
         x if x <= 4.7 => Tier::C,
         _ => Tier::D,
     }
+}
+
+/// Tier steps from `b` to `a` (positive: `a` is higher).
+pub fn tier_gap(a: Tier, b: Tier) -> i32 {
+    tier_rank(a) - tier_rank(b)
 }
 
 fn tier_rank(t: Tier) -> i32 {
@@ -196,6 +213,17 @@ pub struct Report {
     pub comp_augments: BTreeMap<u64, Vec<Row>>,
     #[serde(default)]
     pub comp_items: BTreeMap<u64, Vec<Row>>,
+    /// Items on any unit, against all boards (from tactics.tools; empty for
+    /// the player's own collection).
+    #[serde(default)]
+    pub items: Vec<Row>,
+    /// Trait levels reached ("Trait:style"), against all boards (tactics.tools).
+    #[serde(default)]
+    pub traits: Vec<Row>,
+    /// Where the boards come from: "ladder" (collected with the player's
+    /// key) or "tactics.tools".
+    #[serde(default)]
+    pub source: String,
 }
 
 /// The tier to plan with, from tftflow's and the data's.
@@ -388,6 +416,9 @@ pub fn report(pool: &[TftGame], data: &Dataset, patch: Option<&str>) -> Report {
         three_stars,
         comp_augments,
         comp_items,
+        items: Vec::new(),
+        traits: Vec::new(),
+        source: "ladder".into(),
     }
 }
 

@@ -1110,18 +1110,48 @@ pub fn collect_ladder(state: &AppState, source: &str, players: u32, games: u32, 
 
 // ---------------------------------------------------------------- the ladder report
 
+fn tactics_file(state: &AppState) -> std::path::PathBuf {
+    tft_dir(state).join("tactics.json")
+}
+
+fn read_tactics(state: &AppState) -> Option<tft::tactics::Stats> {
+    std::fs::read_to_string(tactics_file(state)).ok().and_then(|t| serde_json::from_str(&t).ok())
+}
+
+/// Read tactics.tools' public stat pages again (no key needed) and keep them.
+pub fn refresh_tactics(state: &AppState) -> Result<u32, String> {
+    let pages = tft::tactics::fetch_pages()?;
+    let stats = tft::tactics::parse(&pages, now_unix())?;
+    std::fs::create_dir_all(tft_dir(state)).map_err(|e| e.to_string())?;
+    std::fs::write(tactics_file(state), serde_json::to_string(&stats).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(stats.boards)
+}
+
+#[tauri::command(async)]
+pub fn tft_tactics_refresh(state: State<AppState>) -> Result<u32, String> {
+    refresh_tactics(&state)
+}
+
 /// The ladder report for a patch (newest when empty, "all" for every
 /// patch), made again only when the pool, the comps or the patch changed.
+/// Without enough boards of the player's own collection, tactics.tools'
+/// public stats stand in (when that is turned on).
 pub fn ladder_report(state: &AppState, patch: Option<&str>) -> tft::meta::Report {
     let data = tft_dataset(state).unwrap_or_default();
     let (n, last) = with_pool(state, |p| (p.len(), p.iter().map(|g| g.started_at).max().unwrap_or(0)));
-    let key = format!("{}|{n}|{last}|{}", patch.unwrap_or(""), data.fetched_at);
+    let tactics = if crate::current_settings(state).tft_tactics_source { read_tactics(state) } else { None };
+    let key = format!("{}|{n}|{last}|{}|{}", patch.unwrap_or(""), data.fetched_at, tactics.as_ref().map_or(0, |t| t.read_at));
     if let Some((k, r)) = state.tft_meta.lock().unwrap().as_ref() {
         if *k == key {
             return r.clone();
         }
     }
-    let r = with_pool(state, |p| tft::meta::report(p, &data, patch.filter(|p| !p.is_empty())));
+    let mut r = with_pool(state, |p| tft::meta::report(p, &data, patch.filter(|p| !p.is_empty())));
+    if r.boards < 200 {
+        if let Some(t) = tactics.filter(|t| patch.is_none_or(|p| p.is_empty() || p == "all" || p == t.patch)) {
+            r = tft::tactics::report(&t, &data);
+        }
+    }
     *state.tft_meta.lock().unwrap() = Some((key, r.clone()));
     r
 }
@@ -1137,6 +1167,8 @@ pub fn planning_data(state: &AppState) -> Option<tft::Dataset> {
     if r.boards < 200 {
         return Some(data);
     }
+    // (With tactics.tools' few comps, the blend keeps tftflow's tiers
+    // where there are few boards.)
     Some(tft::meta::with_planning_tiers(&data, &tft::meta::planning_tiers(&r)))
 }
 
@@ -1147,7 +1179,7 @@ pub struct MetaView {
     /// Boards in the pool, all patches.
     pool: usize,
     collecting: bool,
-    /// When the pool was last saved (unix seconds).
+    /// When the pool was last saved, or tactics.tools last read (unix seconds).
     updated: Option<i64>,
     rank_by_ladder: bool,
 }
@@ -1156,7 +1188,11 @@ pub struct MetaView {
 pub fn tft_meta(state: State<AppState>, patch: Option<String>) -> MetaView {
     let report = ladder_report(&state, patch.as_deref());
     let (pool, patches) = with_pool(&state, |p| (p.len(), tft::meta::patches(p)));
-    let updated = std::fs::metadata(tft_pool_file(&state)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+    let updated = if report.source == "tactics.tools" {
+        read_tactics(&state).map(|t| t.read_at)
+    } else {
+        std::fs::metadata(tft_pool_file(&state)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64)
+    };
     MetaView { report, patches, pool, collecting: state.tft_collecting.load(std::sync::atomic::Ordering::SeqCst), updated, rank_by_ladder: crate::current_settings(&state).tft_rank_by_ladder }
 }
 

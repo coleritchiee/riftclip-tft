@@ -2103,13 +2103,21 @@ function ladderBar() {
       h("option", { value: "", selected: !mt.patch }, `Newest${v.patches[0] ? ` (${v.patches[0]})` : ""}`),
       v.patches.map((x) => h("option", { value: x, selected: mt.patch === x }, x)),
       h("option", { value: "all", selected: mt.patch === "all" }, "All patches")),
-    h("span", { class: "dim small" }, `${r.boards.toLocaleString()} boards · ${Math.round(r.matched * 100)}% matched to a comp · baseline ${r.baseline.toFixed(2)}`),
+    r.source === "tactics.tools"
+      ? h("span", { class: "dim small", title: "Read from tactics.tools' public stat pages (no Riot key needed). Units, items, 3-stars and traits cover every board; comps only the most played groups, so comp tiers lean on tftflow's. Collect your own boards with a Riot key for full comp and augment data." },
+        "from ", h("b", {}, "tactics.tools"), ` · ${r.boards.toLocaleString()} boards · comps: most played only (${Math.round(r.matched * 100)}% of boards)`)
+      : h("span", { class: "dim small" }, `${r.boards.toLocaleString()} boards · ${Math.round(r.matched * 100)}% matched to a comp · baseline ${r.baseline.toFixed(2)}`),
     h("label", { class: "check", title: "Rank lines (and stage 1 holds) by tftflow's tiers moved toward these results, where there are enough boards" },
       h("input", { type: "checkbox", checked: v.rank_by_ladder, onchange: (e) => setRankByLadder(e.target.checked) }), "Rank lines with ladder results"),
     h("span", { class: "r" },
       v.updated ? h("span", { class: "small " + (Date.now() / 1000 - v.updated > 86400 ? "warn" : "dim"), title: Date.now() / 1000 - v.updated > 86400 ? "Over a day old: the meta may have moved. Collect now, or keep Riftclip running to collect every few hours." : "" }, `updated ${ago(v.updated)} · `) : null,
+      h("button", { class: "ghost", disabled: mt.tacticsBusy, title: "Read tactics.tools' public stat pages again (no key needed)", onclick: async () => {
+        mt.tacticsBusy = true; renderLines();
+        try { const n = await invoke("tft_tactics_refresh"); toast(`Read ${n.toLocaleString()} boards of stats from tactics.tools.`); mt.compData = {}; await loadMeta(); await rerank(); } catch (e) { fail(e); }
+        mt.tacticsBusy = false; renderLines();
+      } }, mt.tacticsBusy ? "Reading…" : "tactics.tools"),
       collecting ? h("span", { class: "dim small" }, p && p.total ? `${p.stage} ${p.done}/${p.total}…` : "Collecting…")
-        : h("button", { class: "ghost", title: "Download the newest matches of the top 50 Challenger players", onclick: () => invoke("tft_collect", { source: "challenger", players: 50, games: 10 }).then(() => { lines.exProgress = { stage: "Starting", done: 0, total: 0, finished: false }; renderLines(); }).catch(fail) }, icon("refresh"), "Collect now")));
+        : h("button", { class: "ghost", title: "Download the newest matches of the top 50 Challenger players (needs your Riot API key)", onclick: () => invoke("tft_collect", { source: "challenger", players: 50, games: 10 }).then(() => { lines.exProgress = { stage: "Starting", done: 0, total: 0, finished: false }; renderLines(); }).catch(fail) }, icon("refresh"), "Collect now")));
 }
 
 /** Meta › Comps: every comp's ladder results against tftflow's tier. */
@@ -2182,7 +2190,10 @@ function ladderExtrasView() {
       h("div", { class: "seg small-seg" }, [["best", "Best"], ["worst", "Worst"], ["common", "Most picked"]].map(([k, l]) => h("button", { class: mt.augSort === k ? "active" : "", onclick: () => { mt.augSort = k; renderLines(); } }, l))),
       h("input", { type: "text", id: "tft-aug-q", placeholder: "Filter by name…", value: mt.augQuery, oninput: (e) => { mt.augQuery = e.target.value; const pos = e.target.selectionStart; renderLines(); const el = $("tft-aug-q"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } }),
       h("span", { class: "dim small" }, "Effect: how much it moves average placement (negative is better), adjusted for sample size. Faded: could be luck.")),
-    table("Augments", r.augments, (k) => augIco(k, "sm"), augName, "effect inside the comps it was played in, so an augment isn't credited for strong comps it goes with"),
+    r.augments.length ? table("Augments", r.augments, (k) => augIco(k, "sm"), augName, "effect inside the comps it was played in, so an augment isn't credited for strong comps it goes with")
+      : h("div", { class: "card tft-sec" }, h("h3", {}, "Augments"), h("p", { class: "dim" }, "tactics.tools' public pages don't include augment stats. Set a Riot API key and Collect now (or let Riftclip collect every few hours) for augments measured inside each comp.")),
+    r.items && r.items.length ? table("Items", r.items, (k) => itemIco(k, "sm"), itemName, "on any unit, against all boards") : null,
+    r.traits && r.traits.length ? table("Traits", r.traits, (k) => traitIco(k.split(":")[0], "sm"), (k) => { const [t, n] = k.split(":"); const bp = traitOf(t) && traitOf(t).breakpoints[Number(n) - 1]; return bp ? `${bp} ${traitName(t)}` : `${traitName(t)} (level ${n})`; }, "by level reached, against all boards") : null,
     h("div", { class: "tft-dgrid" },
       h("div", { class: "col" }, table("3-stars", r.three_stars, (k) => unitIco(k, "sm"), unitName, "against the unit at any star level")),
       h("div", { class: "col" }, table("Units", r.units, (k) => unitIco(k, "sm"), unitName, "fielded, against all boards"))));

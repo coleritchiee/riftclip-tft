@@ -15,6 +15,7 @@ pub mod rank;
 pub mod review;
 pub mod shop;
 pub mod streamers;
+pub mod tactics;
 pub mod tftflow;
 pub mod traits;
 pub mod units;

@@ -198,6 +198,9 @@ pub struct AppSettings {
     /// Collect top players' boards for the Explorer and the ladder report
     /// every few hours while Riftclip runs.
     pub tft_ladder_autocollect: bool,
+    /// Without boards of your own, read tactics.tools' public stat pages
+    /// (no key needed) every few hours.
+    pub tft_tactics_source: bool,
 }
 
 /// Where TFT's shop is, as fractions of the screen: the first card's left
@@ -254,6 +257,7 @@ impl Default for AppSettings {
             tft_stream_tool: String::new(),
             tft_rank_by_ladder: true,
             tft_ladder_autocollect: true,
+            tft_tactics_source: true,
         }
     }
 }

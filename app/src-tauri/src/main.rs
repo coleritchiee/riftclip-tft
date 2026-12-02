@@ -595,6 +595,7 @@ fn main() {
             commands::tft_trends,
             commands::tft_meta,
             commands::tft_comp_data,
+            commands::tft_tactics_refresh,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -699,6 +700,12 @@ fn main() {
                     std::thread::sleep(std::time::Duration::from_secs(120));
                     loop {
                         let s = current_settings(&app.state::<AppState>());
+                        // Public stats (no key needed) for when there are no boards of our own.
+                        if s.tft_tactics_source {
+                            if let Err(e) = commands::refresh_tactics(&app.state::<AppState>()) {
+                                log(&app.state::<AppState>().base_dir, &format!("tactics.tools: {e}"));
+                            }
+                        }
                         // Top players' boards for the ladder report and the Explorer.
                         if s.tft_ladder_autocollect && !s.riot_api_key.trim().is_empty() {
                             if let Err(e) = commands::collect_ladder(&app.state::<AppState>(), "challenger", 50, 10, &mut |_| {}) {
