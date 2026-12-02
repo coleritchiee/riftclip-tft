@@ -49,6 +49,7 @@ async function openLines(refresh) {
 
 async function loadTftData(refresh) {
   lines.data = await invoke("tft_data", { refresh: !!refresh });
+  loadMeta().then(() => { if (lines.view === "lines") renderLines(); }).catch(() => {});
   const d = lines.data;
   // Picks from an older set that no longer exist are dropped.
   lines.inv.components = lines.inv.components.filter((a) => d.items[a]);
@@ -99,7 +100,7 @@ const TFT_GROUPS = [
   { id: "improve", label: "Improve", icon: "trend", hint: "Your games against top players, sessions and LP",
     tabs: [["review", "Review", "Where you lose placements, leveling, sessions and LP"], ["history", "History", "Your games from Riot's API"]] },
   { id: "meta", label: "Meta", icon: "signal", hint: "Top players' openers, leveling and augments, and the ladder",
-    tabs: [["streamers", "Streamers", "Tracked players: openers, leveling, augments, what changed"], ["explorer", "Explorer", "Every board from the ladder, filtered"]] },
+    tabs: [["ladder", "Comps", "How each comp really does on the ladder, against tftflow's tier"], ["augments", "Augments & units", "Augments, units and 3-stars by how much they move placement"], ["streamers", "Streamers", "Tracked players: openers, leveling, augments, what changed"], ["explorer", "Explorer", "Every board from the ladder, filtered"]] },
 ];
 const groupOf = (view) => TFT_GROUPS.find((g) => g.tabs.some(([v]) => v === view)) || TFT_GROUPS[0];
 // The last tab opened in each group.
@@ -414,6 +415,9 @@ function reasonRow(r) {
       return h("span", { class: "tft-r up" }, `${conditionName(r.api)} +${r.modifier} tier`);
     case "missing_required":
       return h("span", { class: "tft-r down" }, `Needs ${augName(r.api)}`);
+    case "ladder":
+      return h("span", { class: "tft-r ladder " + (r.delta < 0 ? "up" : "down"), title: `On the ladder, boards of this comp with it place ${Math.abs(r.delta).toFixed(2)} ${r.delta < 0 ? "better" : "worse"} than the comp's average (${r.n} boards)` },
+        r.kind === "augment" ? augIco(r.api, "sm") : itemIco(r.api, "sm"), `${fmtDelta(r.delta)} here`);
   }
   return null;
 }
@@ -445,6 +449,7 @@ function lineCard(s) {
       h("div", { class: "title" },
         h("h3", {}, c.name),
         h("div", { class: "dim" }, [c.econ, c.damage, `up to ${c.max_tier}`, pkgs.length ? `${pkgs.length} packages` : "", pivots.length ? `pivots: ${pivots.slice(0, 2).map((p) => comp(p.comp).name).join(", ")}` : ""].filter(Boolean).join(" · "))),
+      ladderChip(c.id),
       pro ? h("span", { class: "tft-probadge", title: "Tracked players went into this from boards like yours" }, `pros ×${pro[1]}${pro[2] ? ` · ${pro[2].toFixed(1)}` : ""}`) : null,
       h("div", { class: "fit", title: `Fit with what you have: items ${s.item_points.toFixed(1)} + units ${s.unit_points.toFixed(1)}` },
         h("span", { class: "num score" }, (s.item_points + s.unit_points).toFixed(1)), h("span", { class: "dim" }, "fit")),
@@ -693,6 +698,7 @@ function compDetail(id) {
       link(c.url, "Open on tftflow")),
     reasons.length ? h("div", { class: "card tft-reasons big" }, h("span", { class: "dim" }, "With what you have:"), reasons) : null,
     section("Final board", boardView(c)),
+    ladderCompSection(c),
     h("div", { class: "tft-dgrid" },
       h("div", { class: "col" },
         section("When to play", c.description ? h("p", { class: "desc" }, c.description) : null,
@@ -1050,7 +1056,9 @@ if (tauri.event) tauri.event.listen("tft-collect", (e) => {
     if (e.payload.error) fail(e.payload.error);
     else toast(`Added ${e.payload.new_matches} new match${e.payload.new_matches === 1 ? "" : "es"} to the Explorer.`);
     runExplore();
-  } else if (lines.view === "explorer") renderLines();
+    mt.compData = {};
+    loadMeta().then(() => rerank()).then(renderLines).catch(() => {});
+  } else if (lines.view === "explorer" || lines.view === "ladder") renderLines();
 }).catch(() => {});
 
 function exQuery() {
@@ -1870,6 +1878,180 @@ function lpValue(s) {
   return i * 400 + ({ IV: 0, III: 1, II: 2, I: 3 }[s.division] || 0) * 100 + s.lp;
 }
 
+// ---------------------------------------------------------------- the ladder
+
+const mt = { view: null, patch: "", compData: {}, loading: false, augQuery: "", augSort: "best" };
+
+async function loadMeta() {
+  mt.loading = true;
+  try { mt.view = await invoke("tft_meta", { patch: mt.patch || null }); } catch (e) { /* no pool yet */ }
+  mt.loading = false;
+  if (lines.view === "ladder" || lines.view === "augments") renderLines();
+}
+
+const metaOf = (id) => mt.view && mt.view.report.comps.find((c) => c.comp === id);
+const fmtDelta = (d) => `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d).toFixed(2)}`;
+
+/** A shrunk average with its ~90% interval on a 1-8 scale. */
+function estBar(e, base) {
+  const x = (v) => `${((v - 1) / 7) * 100}%`;
+  return h("span", { class: "tft-est", title: `${e.avg.toFixed(2)} over ${e.n} boards; adjusted for sample size ${e.shrunk.toFixed(2)} (90%: ${e.lo.toFixed(2)}–${e.hi.toFixed(2)})` },
+    h("b", { class: "num" }, e.shrunk.toFixed(2)),
+    h("span", { class: "bar" },
+      base ? h("span", { class: "base", style: `left:${x(base)}` }) : null,
+      h("span", { class: "ci", style: `left:${x(e.lo)};width:calc(${x(e.hi)} - ${x(e.lo)})` }),
+      h("span", { class: "pt", style: `left:${x(e.shrunk)}` })));
+}
+
+/** A change in average placement, faded when it could be luck. */
+function deltaTag(r) {
+  const sure = Math.abs(r.z) >= 1.6 ? "sure" : Math.abs(r.z) >= 1 ? "likely" : "luck";
+  return h("span", { class: `tft-delta ${r.delta < 0 ? "up" : "down"} ${sure}`, title: { sure: "Unlikely to be luck", likely: "Probably real", luck: "Could be luck" }[sure] + ` (${r.est.n} boards)` }, fmtDelta(r.delta));
+}
+
+function confDot(conf) {
+  return h("span", { class: "tft-conf " + conf, title: { low: "Few boards: leaning on tftflow", ok: "Enough boards to trust roughly", high: "Many boards" }[conf] });
+}
+
+/** On a line card: how the comp does on the ladder. */
+function ladderChip(id) {
+  const m = metaOf(id);
+  if (!m || m.est.n < 8) return null;
+  const arrow = m.gap > 0 ? "↑" : m.gap < 0 ? "↓" : "";
+  return h("span", { class: "tft-ladderchip" + (m.gap > 0 ? " up" : m.gap < 0 ? " down" : ""),
+    title: `On the ladder: ${m.est.shrunk.toFixed(2)} average over ${m.est.n} boards (${(m.play_rate * 100).toFixed(1)}% of boards). Ladder tier ${m.data_tier}, tftflow ${m.flow_tier}${m.blended !== m.flow_tier && mt.view.rank_by_ladder ? `; ranked as ${m.blended}` : ""}.` },
+    confDot(m.confidence), `${m.est.shrunk.toFixed(2)} · ${(m.play_rate * 100).toFixed(1)}%`, arrow ? h("b", {}, ` ${arrow}${m.data_tier}`) : null);
+}
+
+async function setRankByLadder(on) {
+  try {
+    const s = await invoke("get_settings");
+    s.tft_rank_by_ladder = on;
+    await invoke("save_settings", { settings: s });
+    state.settings = s;
+    if (mt.view) mt.view.rank_by_ladder = on;
+    await rerank();
+  } catch (e) { fail(e); }
+  renderLines();
+}
+
+function ladderBar() {
+  const v = mt.view;
+  const r = v.report;
+  const p = lines.exProgress;
+  const collecting = v.collecting || (p && !p.finished);
+  return h("div", { class: "tft-entries-bar tft-ladderbar" },
+    h("span", { class: "dim" }, "Patch"),
+    h("select", { onchange: (e) => { mt.patch = e.target.value; mt.compData = {}; loadMeta(); } },
+      h("option", { value: "", selected: !mt.patch }, `Newest${v.patches[0] ? ` (${v.patches[0]})` : ""}`),
+      v.patches.map((x) => h("option", { value: x, selected: mt.patch === x }, x)),
+      h("option", { value: "all", selected: mt.patch === "all" }, "All patches")),
+    h("span", { class: "dim small" }, `${r.boards.toLocaleString()} boards · ${Math.round(r.matched * 100)}% matched to a comp · baseline ${r.baseline.toFixed(2)}`),
+    h("label", { class: "check", title: "Rank lines (and stage 1 holds) by tftflow's tiers moved toward these results, where there are enough boards" },
+      h("input", { type: "checkbox", checked: v.rank_by_ladder, onchange: (e) => setRankByLadder(e.target.checked) }), "Rank lines with ladder results"),
+    h("span", { class: "r" },
+      v.updated ? h("span", { class: "dim small" }, `updated ${ago(v.updated)} · `) : null,
+      collecting ? h("span", { class: "dim small" }, p && p.total ? `${p.stage} ${p.done}/${p.total}…` : "Collecting…")
+        : h("button", { class: "ghost", title: "Download the newest matches of the top 50 Challenger players", onclick: () => invoke("tft_collect", { source: "challenger", players: 50, games: 10 }).then(() => { lines.exProgress = { stage: "Starting", done: 0, total: 0, finished: false }; renderLines(); }).catch(fail) }, icon("refresh"), "Collect now")));
+}
+
+/** Meta › Comps: every comp's ladder results against tftflow's tier. */
+function ladderView() {
+  const v = mt.view;
+  if (!v) { if (!mt.loading) loadMeta(); return h("p", { class: "dim" }, "Loading…"); }
+  const r = v.report;
+  if (!r.boards) return h("div", { class: "tft-entries" }, ladderBar(), h("div", { class: "card" }, h("p", {}, "No ladder boards yet."), h("p", { class: "dim" }, "Press Collect now (with your Riot API key set) to download top players' recent matches. Riftclip keeps collecting every few hours while it runs.")));
+  const sure = (m) => m.confidence !== "low";
+  const over = r.comps.filter((m) => sure(m) && m.gap <= -2).sort((a, b) => a.gap - b.gap);
+  const under = r.comps.filter((m) => sure(m) && m.gap >= 2).sort((a, b) => b.gap - a.gap);
+  const callout = (title, list, cls, note) => h("div", { class: "card tft-callout " + cls },
+    h("h3", {}, title), h("p", { class: "dim small" }, note),
+    list.length ? list.slice(0, 5).map((m) => h("div", { class: "row" }, compChip(m.comp), h("span", { class: "dim small" }, `tftflow ${m.flow_tier} → ladder ${m.data_tier}`), h("span", { class: "num" }, m.est.shrunk.toFixed(2)), h("span", { class: "dim small" }, `${m.est.n} boards`))) : h("p", { class: "dim small" }, "None with enough boards."));
+  const rows = r.comps.filter((m) => comp(m.comp));
+  const table = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Comps on the ladder", h("span", { class: "r dim" }, "sorted by average placement, adjusted for sample size; bars show the 90% range")),
+    h("table", { class: "tft-table tft-ladder" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Ladder"), h("th", {}, "tftflow"), h("th", {}, "Comp"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Win"), h("th", {}, "Played"), h("th", {}, `Since ${r.previous || "last patch"}`), h("th", {}, "Plan as"))),
+      h("tbody", {}, rows.map((m) => h("tr", { class: m.est.n < 8 ? "thin" : "", onclick: () => { lines.view = "lines"; openComp(m.comp); } },
+        h("td", {}, m.est.n >= 8 ? tierBadgeText(m.data_tier) : h("span", { class: "dim small" }, "–")),
+        h("td", {}, tierBadgeText(m.flow_tier)),
+        h("td", {}, compChip(m.comp), confDot(m.confidence)),
+        h("td", {}, m.est.n ? estBar(m.est, r.baseline) : h("span", { class: "dim small" }, "no boards")),
+        h("td", { class: "num" }, m.est.n ? pct(m.est.top4) : "–"),
+        h("td", { class: "num" }, m.est.n ? pct(m.est.win) : "–"),
+        h("td", { class: "num" }, `${(m.play_rate * 100).toFixed(1)}%`),
+        h("td", { class: "num" }, m.trend ? h("span", { class: m.trend[0] < 0 ? "up" : "down" }, `${fmtDelta(m.trend[0])} · ${m.trend[1] >= 0 ? "+" : "−"}${Math.abs(m.trend[1] * 100).toFixed(1)}%`) : h("span", { class: "dim" }, "–")),
+        h("td", {}, m.blended !== m.flow_tier ? tierBadgeText(m.blended) : h("span", { class: "dim small" }, "same")))))));
+  return h("div", { class: "tft-entries" }, ladderBar(),
+    h("div", { class: "tft-callouts" },
+      callout("Better than tftflow says", under, "up", "Ladder results two or more tiers above tftflow's."),
+      callout("Worse than tftflow says", over, "down", "Ladder results two or more tiers below tftflow's.")),
+    table);
+}
+
+/** Meta › Augments & units. */
+function ladderExtrasView() {
+  const v = mt.view;
+  if (!v) { if (!mt.loading) loadMeta(); return h("p", { class: "dim" }, "Loading…"); }
+  const r = v.report;
+  const q = mt.augQuery.trim().toLowerCase();
+  const sortRows = (list) => {
+    const l = list.filter((x) => !q || augName(x.key).toLowerCase().includes(q) || unitName(x.key).toLowerCase().includes(q));
+    return mt.augSort === "best" ? l : mt.augSort === "worst" ? [...l].reverse() : [...l].sort((a, b) => b.freq - a.freq);
+  };
+  const table = (title, list, ico, name, note) => h("div", { class: "card tft-sec" },
+    h("h3", {}, title, h("span", { class: "r dim" }, note)),
+    list.length ? h("table", { class: "tft-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Effect"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Picked"))),
+      h("tbody", {}, sortRows(list).slice(0, 40).map((x) => h("tr", {},
+        h("td", {}, h("span", { class: "tft-nm" }, ico(x.key), name(x.key))),
+        h("td", {}, deltaTag(x)),
+        h("td", {}, estBar(x.est, r.baseline)),
+        h("td", { class: "num" }, pct(x.est.top4)),
+        h("td", { class: "num" }, `${(x.freq * 100).toFixed(1)}%`)))) ) : h("p", { class: "dim" }, "Not enough boards yet."));
+  return h("div", { class: "tft-entries" }, ladderBar(),
+    h("div", { class: "tft-entries-bar" },
+      h("div", { class: "seg small-seg" }, [["best", "Best"], ["worst", "Worst"], ["common", "Most picked"]].map(([k, l]) => h("button", { class: mt.augSort === k ? "active" : "", onclick: () => { mt.augSort = k; renderLines(); } }, l))),
+      h("input", { type: "text", id: "tft-aug-q", placeholder: "Filter by name…", value: mt.augQuery, oninput: (e) => { mt.augQuery = e.target.value; const pos = e.target.selectionStart; renderLines(); const el = $("tft-aug-q"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } }),
+      h("span", { class: "dim small" }, "Effect: average placement with it minus all boards' (negative is better), adjusted for sample size. Faded: could be luck.")),
+    table("Augments", r.augments, (k) => augIco(k, "sm"), augName, "against all boards"),
+    h("div", { class: "tft-dgrid" },
+      h("div", { class: "col" }, table("3-stars", r.three_stars, (k) => unitIco(k, "sm"), unitName, "against the unit at any star level")),
+      h("div", { class: "col" }, table("Units", r.units, (k) => unitIco(k, "sm"), unitName, "fielded, against all boards"))));
+}
+
+/** In a comp's page: what wins inside it on the ladder. */
+function ladderCompSection(c) {
+  const id = c.id;
+  if (!(id in mt.compData)) {
+    mt.compData[id] = null;
+    invoke("tft_comp_data", { comp: id, patch: mt.patch || null }).then((d) => { mt.compData[id] = d; if (lines.detail === id) renderLines(); }).catch(() => {});
+    return null;
+  }
+  const d = mt.compData[id];
+  if (!d || d.est.n < 8) return section("On the ladder", h("p", { class: "dim" }, d ? `Only ${d.est.n} ladder boards of this comp so far: not enough to say what wins in it.` : "Loading…"));
+  const m = metaOf(id);
+  const itemRow = (x) => h("div", { class: "tft-lrow" }, h("span", { class: "tft-nm" }, itemIco(x.key, "sm"), itemName(x.key)), deltaTag(x), h("span", { class: "dim small num" }, `${Math.round(x.freq * 100)}%`));
+  const best = (list, n) => list.filter((x) => x.delta < 0).slice(0, n);
+  const worst = (list, n) => list.filter((x) => x.delta > 0).slice(-n).reverse();
+  const carries = d.carries.filter((k) => k.items.length).map((k) => h("div", { class: "tft-lcarry" },
+    h("div", { class: "hd" }, unitIco(k.unit), h("b", {}, unitName(k.unit)), h("span", { class: "dim small" }, `${k.boards} boards with items`)),
+    k.builds.length ? h("div", { class: "builds" }, k.builds.slice(0, 3).map((b) => h("div", { class: "tft-lrow" }, h("span", { class: "tft-nm" }, b.key.split("+").map((i) => itemIco(i, "sm"))), deltaTag(b), h("span", { class: "dim small num" }, `${b.est.n}×`)))) : null,
+    h("div", { class: "items" }, best(k.items, 5).map(itemRow), worst(k.items, 2).length ? [h("div", { class: "dim small sep" }, "worse on it"), ...worst(k.items, 2).map(itemRow)] : null)));
+  const listCard = (title, list, ico, name, note) => list.length ? h("div", { class: "tft-lcol" }, h("div", { class: "dim small" }, title, note ? ` · ${note}` : ""),
+    list.map((x) => h("div", { class: "tft-lrow" }, h("span", { class: "tft-nm" }, ico(x.key), name(x.key)), deltaTag(x), h("span", { class: "dim small num" }, `${Math.round(x.freq * 100)}%`)))) : null;
+  const lvl = d.levels.filter((x) => Number(x.key) >= 7);
+  return h("div", { class: "card tft-sec tft-ladder-comp" },
+    h("h3", {}, "On the ladder", h("span", { class: "r dim" }, `${d.est.n} boards${mt.view && mt.view.report.patch ? ` on ${mt.view.report.patch}` : ""} · average ${d.est.shrunk.toFixed(2)}${m ? ` · ladder tier ${m.data_tier} (tftflow ${m.flow_tier})` : ""} · each figure against this comp's own average`)),
+    carries.length ? h("div", { class: "tft-lcarries" }, carries) : null,
+    h("div", { class: "tft-lcols" },
+      listCard("Best augments", best(d.augments, 5), (k) => augIco(k, "sm"), augName),
+      listCard("Augments that do worse", worst(d.augments, 3), (k) => augIco(k, "sm"), augName),
+      lvl.length ? listCard("Final level", lvl, () => null, (k) => `Level ${k}`) : null,
+      listCard("3-stars", d.three_stars.slice(0, 4), (k) => unitIco(k, "sm"), unitName, "against the comp"),
+      listCard("Flex units", [...d.flex].sort((a, b) => b.freq - a.freq).slice(0, 5), (k) => unitIco(k, "sm"), unitName, "most played")));
+}
+
 // ---------------------------------------------------------------- page
 
 function renderLines() {
@@ -1896,6 +2078,8 @@ function renderLines() {
   else if (lines.view === "units" || lines.view === "tiers" || lines.view === "traits") main = h("div", { class: "tft-full wide" }, unitsView());
   else if (lines.view === "streamers") main = h("div", { class: "tft-full wide" }, streamersView());
   else if (lines.view === "review") main = h("div", { class: "tft-full wide" }, reviewView());
+  else if (lines.view === "ladder") main = h("div", { class: "tft-full wide" }, ladderView());
+  else if (lines.view === "augments") main = h("div", { class: "tft-full wide" }, ladderExtrasView());
   else if (lines.detail !== null) main = h("div", { class: "tft-full wide" }, compDetail(lines.detail), credit);
   else main = h("div", { class: "tft-layout" }, havePanel(), h("div", {}, linesList(), credit));
   box.replaceChildren(head, main);

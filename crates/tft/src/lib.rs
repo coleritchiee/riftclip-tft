@@ -7,6 +7,7 @@
 
 pub mod explorer;
 pub mod history;
+pub mod meta;
 pub mod model;
 pub mod packages;
 pub mod plan;

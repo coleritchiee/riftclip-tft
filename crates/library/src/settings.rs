@@ -192,6 +192,12 @@ pub struct AppSettings {
     /// yt-dlp or streamlink (installed by the player), which gives ffmpeg
     /// the address of a Twitch VOD so moments of it can be read.
     pub tft_stream_tool: String,
+    /// Rank lines with ladder results (where there are enough boards)
+    /// blended into tftflow's tiers.
+    pub tft_rank_by_ladder: bool,
+    /// Collect top players' boards for the Explorer and the ladder report
+    /// every few hours while Riftclip runs.
+    pub tft_ladder_autocollect: bool,
 }
 
 /// Where TFT's shop is, as fractions of the screen: the first card's left
@@ -246,6 +252,8 @@ impl Default for AppSettings {
             tft_vod_level: [0.15, 0.815, 0.1, 0.045],
             tft_streamers_autosync: true,
             tft_stream_tool: String::new(),
+            tft_rank_by_ladder: true,
+            tft_ladder_autocollect: true,
         }
     }
 }

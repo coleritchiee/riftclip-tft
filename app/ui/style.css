@@ -899,3 +899,49 @@ button.util { padding: 1px 6px; }
   .tft-head-top { flex-wrap: wrap; }
   .tft-tabs { overflow-x: auto; }
 }
+
+/* ---------- ladder ---------- */
+.tft-ladderbar { flex-wrap: wrap; }
+.tft-ladderbar .r { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.tft-ladderbar label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
+.tft-ladderbar label.check input { width: auto; }
+.tft-est { display: inline-flex; align-items: center; gap: 10px; }
+.tft-est b { width: 36px; }
+.tft-est .bar { position: relative; width: 140px; height: 8px; border-radius: 4px; background: var(--s3); }
+.tft-est .bar .ci { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: rgba(91, 140, 255, .35); }
+.tft-est .bar .pt { position: absolute; top: -2px; width: 4px; height: 12px; margin-left: -2px; border-radius: 2px; background: var(--text); }
+.tft-est .bar .base { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--faint); }
+.tft-delta { font-family: var(--mono); font-size: 12.5px; font-weight: 700; padding: 1px 6px; border-radius: 6px; }
+.tft-delta.up { color: var(--up); background: rgba(0, 211, 149, .1); }
+.tft-delta.down { color: var(--down); background: rgba(255, 91, 110, .1); }
+.tft-delta.likely { opacity: .8; }
+.tft-delta.luck { opacity: .45; }
+.tft-conf { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 6px; vertical-align: middle; }
+.tft-conf.low { background: var(--faint); }
+.tft-conf.ok { background: var(--gold); }
+.tft-conf.high { background: var(--up); }
+.tft-ladderchip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--s2); color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tft-ladderchip .tft-conf { margin: 0 2px 0 0; }
+.tft-ladderchip.up b { color: var(--up); }
+.tft-ladderchip.down b { color: var(--down); }
+.tft-table.tft-ladder tbody tr { cursor: pointer; }
+.tft-table.tft-ladder tbody tr:hover td { background: var(--s2); }
+.tft-table.tft-ladder tr.thin td { opacity: .55; }
+.tft-callouts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.tft-callout h3 { margin-bottom: 2px; }
+.tft-callout.up h3 { color: var(--up); }
+.tft-callout.down h3 { color: var(--down); }
+.tft-callout .row { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.tft-callout .row .num { margin-left: auto; }
+.tft-nm { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.tft-ladder-comp { display: flex; flex-direction: column; gap: 14px; }
+.tft-lcarries { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.tft-lcarry { background: var(--s2); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.tft-lcarry .hd { display: flex; align-items: center; gap: 8px; }
+.tft-lcarry .builds { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.tft-lcarry .sep { margin-top: 4px; }
+.tft-lrow { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.tft-lrow .tft-nm { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tft-lcols { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.tft-lcol { display: flex; flex-direction: column; gap: 2px; }
+@media (max-width: 900px) { .tft-callouts { grid-template-columns: 1fr; } }

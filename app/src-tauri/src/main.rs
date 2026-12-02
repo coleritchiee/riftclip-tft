@@ -66,6 +66,8 @@ pub struct AppState {
     /// A video is being read for the Streamers page; set the stop flag to stop it.
     pub tft_vod_running: std::sync::atomic::AtomicBool,
     pub tft_vod_stop: std::sync::atomic::AtomicBool,
+    /// The ladder report, with what it was made from (patch, boards, comps' fetch time).
+    pub tft_meta: Mutex<Option<(String, tft::meta::Report)>>,
     /// Tracked players' games are being fetched.
     pub tft_streamers_syncing: std::sync::atomic::AtomicBool,
     /// The TFT shop reader is running (cleared to stop it).
@@ -505,6 +507,7 @@ fn main() {
         tft_vod_running: std::sync::atomic::AtomicBool::new(false),
         tft_vod_stop: std::sync::atomic::AtomicBool::new(false),
         tft_streamers_syncing: std::sync::atomic::AtomicBool::new(false),
+        tft_meta: Mutex::new(None),
         tft_pool: Mutex::new(None),
         tft_collecting: std::sync::atomic::AtomicBool::new(false),
         tft_collect_stop: std::sync::atomic::AtomicBool::new(false),
@@ -590,6 +593,8 @@ fn main() {
             commands::tft_review,
             commands::tft_review_read,
             commands::tft_trends,
+            commands::tft_meta,
+            commands::tft_comp_data,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -694,6 +699,12 @@ fn main() {
                     std::thread::sleep(std::time::Duration::from_secs(120));
                     loop {
                         let s = current_settings(&app.state::<AppState>());
+                        // Top players' boards for the ladder report and the Explorer.
+                        if s.tft_ladder_autocollect && !s.riot_api_key.trim().is_empty() {
+                            if let Err(e) = commands::collect_ladder(&app.state::<AppState>(), "challenger", 50, 10, &mut |_| {}) {
+                                log(&app.state::<AppState>().base_dir, &format!("ladder: {e}"));
+                            }
+                        }
                         if s.tft_streamers_autosync && !s.riot_api_key.trim().is_empty() {
                             commands::sync_all(&app);
                             // Then read the openers of the new games from their VODs.

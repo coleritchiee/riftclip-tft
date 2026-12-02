@@ -74,6 +74,10 @@ pub enum Reason {
     },
     /// Its required augment is missing.
     MissingRequired { api: String },
+    /// How an augment or item the player has does in this comp on the
+    /// ladder: average placement with it minus the comp's (negative is
+    /// better), over `n` boards.
+    Ladder { kind: String, api: String, delta: f64, n: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -322,7 +326,12 @@ pub fn score(data: &Dataset, comp: &Comp, inv: &Inventory) -> LineScore {
 /// Every comp, best line first: by tier with conditions met, then by fit.
 pub fn rank(data: &Dataset, inv: &Inventory) -> Vec<LineScore> {
     let mut out: Vec<LineScore> = data.comps.iter().map(|c| score(data, c, inv)).collect();
-    // Playable first, then by tier (with conditions met), then by fit.
+    sort_lines(&mut out);
+    out
+}
+
+/// Playable first, then by tier (with conditions met), then by fit.
+pub fn sort_lines(out: &mut [LineScore]) {
     out.sort_by(|a, b| {
         b.playable
             .cmp(&a.playable)
@@ -330,7 +339,6 @@ pub fn rank(data: &Dataset, inv: &Inventory) -> Vec<LineScore> {
             .then_with(|| (b.item_points + b.unit_points).total_cmp(&(a.item_points + a.unit_points)))
             .then_with(|| a.name.cmp(&b.name))
     });
-    out
 }
 
 #[cfg(test)]

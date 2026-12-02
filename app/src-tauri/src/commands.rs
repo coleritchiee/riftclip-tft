@@ -782,9 +782,16 @@ pub fn tft_data(app: AppHandle, state: State<AppState>, refresh: bool) -> Result
 /// conditions they meet, then by fit.
 #[tauri::command]
 pub fn tft_rank(state: State<AppState>, inventory: tft::Inventory) -> Result<Vec<tft::LineScore>, String> {
-    let guard = state.tft.lock().unwrap();
-    let data = guard.as_ref().ok_or("The comps are not loaded yet.")?;
-    Ok(tft::rank(data, &inventory))
+    let data = planning_data(&state).ok_or("The comps are not loaded yet.")?;
+    let mut lines = tft::rank(&data, &inventory);
+    // How the player's augments and items do in each comp on the ladder.
+    if crate::current_settings(&state).tft_rank_by_ladder {
+        let r = ladder_report(&state, None);
+        if r.boards >= 200 {
+            tft::meta::add_ladder_evidence(&mut lines, &r, &inventory);
+        }
+    }
+    Ok(lines)
 }
 
 fn tft_edits_file(state: &AppState) -> std::path::PathBuf {
@@ -995,7 +1002,7 @@ pub fn tft_explore(state: State<AppState>, query: tft::explorer::Query) -> Explo
 }
 
 #[derive(Clone, Serialize)]
-struct CollectProgress {
+pub struct CollectProgress {
     stage: String,
     done: usize,
     total: usize,
@@ -1013,56 +1020,16 @@ struct CollectProgress {
 pub fn tft_collect(app: AppHandle, state: State<AppState>, source: String, players: u32, games: u32) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     let settings = crate::current_settings(&state);
-    let api = tft::riot::RiotApi::new(&settings.riot_api_key).map_err(|_| "Set your Riot API key in Settings > Teamfight Tactics first.".to_string())?;
-    if state.tft_collecting.swap(true, Ordering::SeqCst) {
+    tft::riot::RiotApi::new(&settings.riot_api_key).map_err(|_| "Set your Riot API key in Settings > Teamfight Tactics first.".to_string())?;
+    if state.tft_collecting.load(Ordering::SeqCst) {
         return Err("Already collecting.".into());
     }
-    state.tft_collect_stop.store(false, Ordering::SeqCst);
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
-        let platform = settings.riot_platform.clone();
         let send = |p: CollectProgress| {
             let _ = app.emit("tft-collect", p);
         };
-        let progress = |stage: &str, done: usize, total: usize, new_matches: usize| CollectProgress { stage: stage.into(), done, total, new_matches, finished: false, error: None };
-        let result = (|| -> Result<usize, String> {
-            send(progress("Finding players", 0, 0, 0));
-            let puuids: Vec<String> = if source == "mine" {
-                vec![api.puuid_for(&settings.riot_id, &platform)?]
-            } else {
-                api.ladder(&source, &platform)?.into_iter().take(players.clamp(1, 300) as usize).collect()
-            };
-            let mut ids: Vec<String> = Vec::new();
-            for (i, p) in puuids.iter().enumerate() {
-                if state.tft_collect_stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                send(progress("Listing matches", i, puuids.len(), 0));
-                for id in api.match_ids(p, &platform, games.clamp(1, 100))? {
-                    if !ids.contains(&id) {
-                        ids.push(id);
-                    }
-                }
-            }
-            let known: std::collections::BTreeSet<String> = with_pool(&state, |p| p.iter().map(|g| g.id.clone()).collect());
-            ids.retain(|id| !known.contains(id));
-            let data = state.tft.lock().unwrap().clone().unwrap_or_default();
-            let mut added = 0;
-            for (i, id) in ids.iter().enumerate() {
-                if state.tft_collect_stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                send(progress("Downloading matches", i, ids.len(), added));
-                let mut boards = tft::history::parse_all(&api.match_data(id, &platform)?);
-                boards.iter_mut().for_each(|g| tft::history::resolve(g, &data));
-                added += with_pool(&state, |p| tft::explorer::add_matches(p, boards));
-                if added % 20 == 0 {
-                    let _ = save_pool(&state);
-                }
-            }
-            save_pool(&state)?;
-            Ok(added)
-        })();
+        let result = collect_ladder(&state, &source, players, games, &mut |p| send(p));
         state.tft_collecting.store(false, Ordering::SeqCst);
         let (new_matches, error) = match result {
             Ok(n) => (n, None),
@@ -1074,6 +1041,124 @@ pub fn tft_collect(app: AppHandle, state: State<AppState>, source: String, playe
         send(CollectProgress { stage: "Done".into(), done: 0, total: 0, new_matches, finished: true, error });
     });
     Ok(())
+}
+
+/// Collect boards from Riot's API into the pool: the player's own recent
+/// matches (`source` "mine") or those of the top `players` of a ladder
+/// ("challenger", "grandmaster", "master"), `games` each. New matches only.
+/// Gives how many boards were added.
+pub fn collect_ladder(state: &AppState, source: &str, players: u32, games: u32, send: &mut dyn FnMut(CollectProgress)) -> Result<usize, String> {
+    use std::sync::atomic::Ordering;
+    let settings = crate::current_settings(state);
+    let api = tft::riot::RiotApi::new(&settings.riot_api_key).map_err(|_| "Set your Riot API key in Settings > Teamfight Tactics first.".to_string())?;
+    if state.tft_collecting.swap(true, Ordering::SeqCst) {
+        return Err("Already collecting.".into());
+    }
+    state.tft_collect_stop.store(false, Ordering::SeqCst);
+    let platform = settings.riot_platform.clone();
+    let progress = |stage: &str, done: usize, total: usize, new_matches: usize| CollectProgress { stage: stage.into(), done, total, new_matches, finished: false, error: None };
+    let result = (|| -> Result<usize, String> {
+        send(progress("Finding players", 0, 0, 0));
+        let puuids: Vec<String> = if source == "mine" {
+            vec![api.puuid_for(&settings.riot_id, &platform)?]
+        } else {
+            api.ladder(source, &platform)?.into_iter().take(players.clamp(1, 300) as usize).collect()
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for (i, p) in puuids.iter().enumerate() {
+            if state.tft_collect_stop.load(Ordering::SeqCst) {
+                break;
+            }
+            send(progress("Listing matches", i, puuids.len(), 0));
+            for id in api.match_ids(p, &platform, games.clamp(1, 100))? {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        let known: std::collections::BTreeSet<String> = with_pool(state, |p| p.iter().map(|g| g.id.clone()).collect());
+        ids.retain(|id| !known.contains(id));
+        let data = state.tft.lock().unwrap().clone().unwrap_or_default();
+        let mut added = 0;
+        for (i, id) in ids.iter().enumerate() {
+            if state.tft_collect_stop.load(Ordering::SeqCst) {
+                break;
+            }
+            send(progress("Downloading matches", i, ids.len(), added));
+            let mut boards = tft::history::parse_all(&api.match_data(id, &platform)?);
+            boards.iter_mut().for_each(|g| tft::history::resolve(g, &data));
+            added += with_pool(state, |p| tft::explorer::add_matches(p, boards));
+            if added % 20 == 0 {
+                let _ = save_pool(state);
+            }
+        }
+        save_pool(state)?;
+        Ok(added)
+    })();
+    if result.is_err() {
+        let _ = save_pool(state);
+    }
+    state.tft_collecting.store(false, Ordering::SeqCst);
+    result
+}
+
+// ---------------------------------------------------------------- the ladder report
+
+/// The ladder report for a patch (newest when empty, "all" for every
+/// patch), made again only when the pool, the comps or the patch changed.
+pub fn ladder_report(state: &AppState, patch: Option<&str>) -> tft::meta::Report {
+    let data = tft_dataset(state).unwrap_or_default();
+    let (n, last) = with_pool(state, |p| (p.len(), p.iter().map(|g| g.started_at).max().unwrap_or(0)));
+    let key = format!("{}|{n}|{last}|{}", patch.unwrap_or(""), data.fetched_at);
+    if let Some((k, r)) = state.tft_meta.lock().unwrap().as_ref() {
+        if *k == key {
+            return r.clone();
+        }
+    }
+    let r = with_pool(state, |p| tft::meta::report(p, &data, patch.filter(|p| !p.is_empty())));
+    *state.tft_meta.lock().unwrap() = Some((key, r.clone()));
+    r
+}
+
+/// The comps with the tiers to plan with: tftflow's, moved by ladder results
+/// where there are enough of them (when that is turned on).
+pub fn planning_data(state: &AppState) -> Option<tft::Dataset> {
+    let data = tft_dataset(state)?;
+    if !crate::current_settings(state).tft_rank_by_ladder {
+        return Some(data);
+    }
+    let r = ladder_report(state, None);
+    if r.boards < 200 {
+        return Some(data);
+    }
+    Some(tft::meta::with_planning_tiers(&data, &tft::meta::planning_tiers(&r)))
+}
+
+#[derive(Serialize)]
+pub struct MetaView {
+    report: tft::meta::Report,
+    patches: Vec<String>,
+    /// Boards in the pool, all patches.
+    pool: usize,
+    collecting: bool,
+    /// When the pool was last saved (unix seconds).
+    updated: Option<i64>,
+    rank_by_ladder: bool,
+}
+
+#[tauri::command(async)]
+pub fn tft_meta(state: State<AppState>, patch: Option<String>) -> MetaView {
+    let report = ladder_report(&state, patch.as_deref());
+    let (pool, patches) = with_pool(&state, |p| (p.len(), tft::meta::patches(p)));
+    let updated = std::fs::metadata(tft_pool_file(&state)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+    MetaView { report, patches, pool, collecting: state.tft_collecting.load(std::sync::atomic::Ordering::SeqCst), updated, rank_by_ladder: crate::current_settings(&state).tft_rank_by_ladder }
+}
+
+/// What wins inside one comp on the ladder.
+#[tauri::command(async)]
+pub fn tft_comp_data(state: State<AppState>, comp: u64, patch: Option<String>) -> Option<tft::meta::CompData> {
+    let data = tft_dataset(&state)?;
+    with_pool(&state, |p| tft::meta::comp_data(p, &data, comp, patch.as_deref().filter(|p| !p.is_empty())))
 }
 
 #[tauri::command]
@@ -1598,7 +1683,7 @@ pub fn read_own_recordings(state: &AppState, max: usize) -> usize {
 /// each component that could drop would change.
 #[tauri::command(async)]
 pub fn tft_hold_plan(state: State<AppState>, inventory: tft::Inventory) -> Result<tft::plan::HoldPlan, String> {
-    let data = tft_dataset(&state).ok_or("No comps loaded.")?;
+    let data = planning_data(&state).ok_or("No comps loaded.")?;
     Ok(tft::plan::hold_plan(&data, &inventory))
 }
 
