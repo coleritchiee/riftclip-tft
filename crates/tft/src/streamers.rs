@@ -364,7 +364,7 @@ mod tests {
     use crate::model::{Opener, Trait, Unit};
 
     fn data() -> Dataset {
-        let tr = |api: &str, name: &str, bps: &[u32]| (api.to_string(), Trait { api: api.into(), name: name.into(), icon: String::new(), breakpoints: bps.to_vec(), styles: vec![] });
+        let tr = |api: &str, name: &str, bps: &[u32]| (api.to_string(), Trait { api: api.into(), name: name.into(), icon: String::new(), breakpoints: bps.to_vec(), styles: vec![], ..Default::default() });
         let unit = |api: &str, traits: &[&str]| (api.to_string(), Unit { api: api.into(), name: api.into(), cost: 1, traits: traits.iter().map(|s| s.to_string()).collect(), ..Default::default() });
         Dataset {
             traits: [tr("Penta", "Pentakill", &[2, 4, 6]), tr("Jugg", "Juggernaut", &[2, 4, 6]), tr("KDA", "K/DA", &[3, 5, 7]), tr("Trick", "Trickshot", &[2, 3, 4]), tr("Uniq", "Record Mogul", &[1])].into_iter().collect(),

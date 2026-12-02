@@ -7,10 +7,13 @@
 fn main() {
     let mut args = std::env::args().skip(1);
     let out = args.next();
-    let data = tft::fetch::download().unwrap_or_else(|e| {
+    let mut data = tft::fetch::download().unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
+    tft::units::apply_edits(&mut data, &Default::default());
+    tft::units::rank_units(&mut data, &Default::default());
+    tft::traits::apply_edits(&mut data, &Default::default());
     let mut inv = tft::Inventory::default();
     for a in args {
         if data.units.contains_key(&a) {

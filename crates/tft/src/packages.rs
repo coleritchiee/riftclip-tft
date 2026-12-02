@@ -98,6 +98,9 @@ pub struct Edits {
     /// Unit categories the player changed, by unit API name.
     #[serde(default)]
     pub units: BTreeMap<String, crate::units::UnitEdit>,
+    /// Trait tags the player changed, by trait API name.
+    #[serde(default)]
+    pub traits: BTreeMap<String, crate::traits::TraitEdit>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -491,7 +494,7 @@ mod tests {
         (api.into(), Unit { api: api.into(), name: api.into(), cost, traits: traits.iter().map(|s| s.to_string()).collect(), ..Default::default() })
     }
     fn tr(api: &str, bps: &[u32]) -> (String, Trait) {
-        (api.into(), Trait { api: api.into(), name: api.into(), icon: String::new(), breakpoints: bps.to_vec(), styles: vec![] })
+        (api.into(), Trait { api: api.into(), name: api.into(), icon: String::new(), breakpoints: bps.to_vec(), styles: vec![], ..Default::default() })
     }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

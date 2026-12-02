@@ -232,6 +232,9 @@ pub struct Unit {
     /// What kind of unit it is (see `units`).
     #[serde(default)]
     pub profile: Option<crate::units::Profile>,
+    /// Strength per 90 mana, tier and utility (see `units::rank_units`).
+    #[serde(default)]
+    pub power: Option<crate::units::Power>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -267,7 +270,7 @@ pub struct Unlock {
     pub traits: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Trait {
     pub api: String,
     pub name: String,
@@ -278,6 +281,15 @@ pub struct Trait {
     /// "prismatic" or "unique".
     #[serde(default)]
     pub styles: Vec<String>,
+    /// What it does, as plain text.
+    #[serde(default)]
+    pub desc: String,
+    /// The effect at each breakpoint: (units, text).
+    #[serde(default)]
+    pub effects: Vec<(u32, String)>,
+    /// Who it helps and how (see `traits`).
+    #[serde(default)]
+    pub tags: Option<crate::traits::TraitTags>,
 }
 
 impl Trait {

@@ -13,6 +13,7 @@ pub mod rank;
 pub mod shop;
 pub mod streamers;
 pub mod tftflow;
+pub mod traits;
 pub mod units;
 pub mod vod;
 

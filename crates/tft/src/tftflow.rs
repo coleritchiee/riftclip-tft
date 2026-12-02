@@ -275,6 +275,14 @@ pub fn plain_text(html: &str) -> String {
                     "mana" | "manaregen" => "Mana",
                     "range" => "Range",
                     "crit" | "critchance" => "Crit",
+                    "critdamage" => "Crit Damage",
+                    "armormr" => "Armor & MR",
+                    "dura" | "durability" => "Durability",
+                    "damageamp" => "Damage Amp",
+                    "adap" => "AD & AP",
+                    "apad" => "AP & AD",
+                    "omnivamp" => "Omnivamp",
+                    "shield" => "Shield",
                     _ => "",
                 };
                 // Other icons (traits and the like) are followed by their name.
@@ -336,7 +344,7 @@ pub fn parse_units(global: &Value) -> BTreeMap<String, Unit> {
                 crit_chance: num_field(v, "critChance"),
             };
             let profile = (!role.is_empty()).then(|| crate::units::classify(&role, ability.as_ref().map_or("", |a| a.text.as_str())));
-            let unit = Unit { api: api.clone(), name: str_field(v, "name"), cost: str_field(v, "cost").parse().unwrap_or(0), icon: abs(&icon), traits, role, stats, ability, unlock, profile };
+            let unit = Unit { api: api.clone(), name: str_field(v, "name"), cost: str_field(v, "cost").parse().unwrap_or(0), icon: abs(&icon), traits, role, stats, ability, unlock, profile, power: None };
             (api.clone(), unit)
         })
         .collect()
@@ -403,7 +411,20 @@ pub fn parse_traits(global: &Value) -> BTreeMap<String, Trait> {
             effects.sort_by_key(|e| e.0);
             effects.dedup_by_key(|e| e.0);
             let (breakpoints, styles) = effects.into_iter().unzip();
-            let t = Trait { api: api.clone(), name: str_field(v, "name"), icon: abs(&str_field(v, "icon_url")), breakpoints, styles };
+            // The description, and the lines that start with a breakpoint "(N)".
+            let text = plain_text(&str_field(v, "desc_parsed"));
+            let mut desc = Vec::new();
+            let mut effects: Vec<(u32, String)> = Vec::new();
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                let n = line.strip_prefix('(').and_then(|r| r.split_once(')')).and_then(|(n, rest)| Some((n.trim().parse::<u32>().ok()?, rest.trim())));
+                match n {
+                    Some((n, rest)) if !rest.is_empty() && !effects.iter().any(|(m, r)| *m == n && r == rest) => effects.push((n, rest.to_string())),
+                    Some(_) => {}
+                    None => desc.push(line.to_string()),
+                }
+            }
+            let mut t = Trait { api: api.clone(), name: str_field(v, "name"), icon: abs(&str_field(v, "icon_url")), breakpoints, styles, desc: desc.join("\n"), effects, tags: None };
+            t.tags = Some(crate::traits::classify(&t));
             (api.clone(), t)
         })
         .collect()

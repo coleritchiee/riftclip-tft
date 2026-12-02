@@ -214,7 +214,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = video(dir.path());
         let mut data = Dataset::default();
-        data.traits.insert("Penta".into(), Trait { api: "Penta".into(), name: "Pentakill".into(), icon: String::new(), breakpoints: vec![2, 4], styles: vec![] });
+        data.traits.insert("Penta".into(), Trait { api: "Penta".into(), name: "Pentakill".into(), icon: String::new(), breakpoints: vec![2, 4], styles: vec![], ..Default::default() });
         // Stage crops at 0, 10, 20 s, then trait crops for the frames with a
         // stage (0 and 20 s; 10 s showed none).
         let mut ocr = Script(vec!["Stage 1-2", "", "2-1", "", "2 Pentakill 2/4"], 0);

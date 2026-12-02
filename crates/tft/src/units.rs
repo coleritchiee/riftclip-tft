@@ -79,6 +79,12 @@ pub struct UnitEdit {
     pub targets: Option<Targets>,
     #[serde(default)]
     pub damage_type: Option<String>,
+    /// Tier ("S" to "D") instead of the measured one.
+    #[serde(default)]
+    pub tier: Option<String>,
+    /// Utility tags instead of the ones read from the ability.
+    #[serde(default)]
+    pub utility: Option<Vec<String>>,
 }
 
 impl Profile {
@@ -309,5 +315,360 @@ mod tests {
         assert!(!mage.why.is_empty());
         // Moving around the arena is not hitting an area (Zeri).
         assert_eq!(classify("DA_Role_AttackCaster", "Quickly dash around the arena, aiming 6 lasers at the current target.").targets, Some(Targets::Single));
+    }
+}
+
+// ---------------------------------------------------------------- power and utility
+
+/// What a unit's ability does that helps beyond its own damage or survival
+/// (read from the ability only; trait effects are left out).
+pub const UTILITY: [(&str, &str); 15] = [
+    ("stun", "Stun"),
+    ("sunder", "Sunder"),
+    ("shred", "Shred"),
+    ("burn", "Burn"),
+    ("wound", "Wound"),
+    ("heal_allies", "Heals allies"),
+    ("shield_allies", "Shields allies"),
+    ("buff_allies", "Buffs allies"),
+    ("knock_up", "Knock up"),
+    ("taunt", "Taunt"),
+    ("slow", "Slow / chill"),
+    ("weaken", "Weaken"),
+    ("execute", "Execute"),
+    ("true_damage", "True damage"),
+    ("mana_reave", "Mana reave"),
+];
+
+/// The ability's own lines: trait upgrades and trait mechanics (lines naming
+/// a trait's keyword, like "Captivated enemies grant bonuses…") are dropped.
+fn own_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter(|l| !l.contains("Upgrade:") && !l.starts_with("Captivated") && !l.contains("grant bonuses to") && !l.starts_with("Quest:") && !l.starts_with('('))
+        .map(String::from)
+        .collect()
+}
+
+/// Utility tags (keys of `UTILITY`) from an ability's text.
+pub fn utility(ability: &str) -> Vec<String> {
+    let lines = own_lines(ability);
+    let t = lines.join(" ").to_lowercase();
+    let sentences: Vec<&str> = t.split(['.', '|']).collect();
+    let in_sentence = |a: &[&str], b: &[&str]| sentences.iter().any(|s| a.iter().any(|x| s.contains(x)) && b.iter().any(|x| s.contains(x)));
+    let mut out = Vec::new();
+    let mut tag = |k: &str, yes: bool| {
+        if yes && !out.iter().any(|o| o == k) {
+            out.push(k.to_string());
+        }
+    };
+    tag("stun", t.contains("stun"));
+    tag("sunder", t.contains("sunder"));
+    tag("shred", t.contains("shred"));
+    tag("burn", t.contains("burn"));
+    tag("wound", t.contains("wound"));
+    tag("heal_allies", in_sentence(&["heal", "restore"], &["ally", "allies"]));
+    tag("shield_allies", in_sentence(&["shield"], &["ally", "allies"]));
+    tag("buff_allies", in_sentence(&["grant an ally", "grant allies", "allies gain", "an ally's", "allies' "], &[""]) && !in_sentence(&["shield"], &["ally"]));
+    tag("knock_up", t.contains("knock up") || t.contains("knocks up") || t.contains("knocking up") || t.contains("airborne"));
+    tag("taunt", t.contains("taunt"));
+    tag("slow", t.contains("slow") || t.contains("chill"));
+    tag("weaken", t.contains("weaken"));
+    tag("execute", t.contains("execute"));
+    tag("true_damage", t.contains("true damage"));
+    tag("mana_reave", t.contains("mana reave") || (t.contains("reduce") && t.contains("max mana")));
+    out
+}
+
+/// What one cast does at 2 stars.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CastValue {
+    /// Damage dealt.
+    pub damage: f64,
+    /// Shields, heals and health gained.
+    pub tank: f64,
+}
+
+/// The 2-star value of a list such as "175/265/2400" (or a single number).
+fn two_star(token: &str) -> Option<f64> {
+    let parts: Vec<f64> = token.split('/').filter_map(|p| p.trim_matches('.').parse().ok()).collect();
+    match parts.len() {
+        0 => None,
+        1 => Some(parts[0]),
+        _ => Some(parts[1]),
+    }
+}
+
+/// The "a/b/c" value lists in a sentence, each with its position.
+fn value_lists(s: &str) -> Vec<(usize, usize, [f64; 3])> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.' || b[i - 1] == b'/')) {
+            let start = i;
+            let mut j = i;
+            while j < b.len() && (b[j].is_ascii_digit() || b[j] == b'.' || b[j] == b'/') {
+                j += 1;
+            }
+            let parts: Vec<f64> = s[start..j].split('/').filter_map(|p| p.trim_end_matches('.').parse().ok()).collect();
+            if parts.len() >= 3 && !(j < b.len() && b[j] == b'%') {
+                out.push((start, j, [parts[0], parts[1], parts[2]]));
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn number_before(s: &str, words: &[&str]) -> Option<f64> {
+    for w in words {
+        if let Some(p) = s.find(w) {
+            let head = s[..p].trim_end();
+            let n: String = head.chars().rev().take_while(|c| c.is_ascii_digit() || *c == '/' || *c == '.').collect::<Vec<_>>().into_iter().rev().collect();
+            if let Some(v) = two_star(&n) {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+/// How many times a value in a sentence applies: "3 streams that each
+/// deal", "twice", "the next 6 attacks", "each second" for N seconds.
+fn multiplier(sentence: &str) -> f64 {
+    let s = sentence;
+    if s.contains("twice") {
+        return 2.0;
+    }
+    if s.contains("each second") || s.contains("every second") || s.contains("per second") {
+        if s.contains(" over ") {
+            return 1.0;
+        }
+        return number_before(s, &[" seconds", " second"]).unwrap_or(3.0).clamp(1.0, 15.0);
+    }
+    if let Some(each) = s.find("each").or_else(|| s.find("per ")) {
+        // The number written right before a plural word, before "each":
+        // "30/30/60 feathers that strike …, each dealing".
+        // ("3 confetti streams": one word may come between.)
+        let words: Vec<&str> = s[..each].split_whitespace().collect();
+        let plural = |w: &str| {
+            let w = w.trim_end_matches([',', '.']);
+            w.len() > 2 && w.ends_with('s') && !["seconds", "hexes", "stacks", "has", "its", "is", "this"].contains(&w)
+        };
+        for i in (0..words.len()).rev() {
+            let Some(n) = two_star(words[i]).filter(|n| *n >= 2.0 && words[i].chars().all(|c| c.is_ascii_digit() || c == '/' || c == '.')) else { continue };
+            if words.get(i + 1).is_some_and(|w| plural(w)) || (words.get(i + 2).is_some_and(|w| plural(w)) && words.get(i + 1).is_some_and(|w| !w.ends_with(','))) {
+                return n.clamp(1.0, 60.0);
+            }
+        }
+        if let Some(n) = number_before(s, &[" times", " nearby enemies", " nearest enemies", " enemies"]) {
+            return n.clamp(1.0, 20.0);
+        }
+    }
+    if let Some(n) = number_before(s, &[" attacks", " times"]) {
+        if s.contains("next") || s.contains("times") {
+            return n.clamp(1.0, 20.0);
+        }
+    }
+    1.0
+}
+
+/// Read what one cast does at 2 stars from an ability's text (its
+/// "Passive:" lines and trait parts left out). `attack_speed` turns "for the
+/// rest of combat, attacks …" into the attacks of about 15 seconds.
+pub fn cast_value(ability: &str, attack_speed: f64) -> CastValue {
+    let mut v = CastValue::default();
+    for line in own_lines(ability) {
+        if line.starts_with("Passive:") {
+            continue;
+        }
+        let sentences: Vec<String> = line.split(". ").map(str::to_lowercase).collect();
+        for (si, low) in sentences.iter().enumerate() {
+            let lists = value_lists(low);
+            // "Each arrow deals …" or "… per sword": the counts may be in the
+            // sentence before ("the next 6 attacks … flurries of 3 arrows").
+            let noun = low.strip_prefix("each ").and_then(|r| r.split_whitespace().next()).or_else(|| low.split(" per ").nth(1).and_then(|r| r.split_whitespace().next()).filter(|n| !n.starts_with("second") && !n.starts_with("hex")));
+            let carried = noun.and_then(|noun| {
+                let noun = noun.trim_end_matches(['.', ',']);
+                let here = number_before(low, &[&format!(" {noun}s"), &format!(" {noun}es")]);
+                let prev = si.checked_sub(1).and_then(|p| sentences.get(p));
+                let things = here.or_else(|| prev.and_then(|p| number_before(p, &[&format!(" {noun}s"), &format!(" {noun}es"), &format!(" {noun}")])))?;
+                let attacks = prev.filter(|p| p.contains("next")).and_then(|p| number_before(p, &[" attacks"])).unwrap_or(1.0);
+                Some((things * attacks).clamp(1.0, 60.0))
+            });
+            let whole_combat = low.contains("rest of combat") && low.contains("attack");
+            for (k, &(start, end, vals)) in lists.iter().enumerate() {
+                let next = lists.get(k + 1).map_or(low.len(), |n| n.0);
+                let after = &low[end..next.min(end + 60).min(low.len())];
+                let before = &low[start.saturating_sub(40)..start];
+                let m = if whole_combat { (attack_speed.max(0.5) * 15.0).round() } else { carried.unwrap_or_else(|| multiplier(low)) };
+                let val = vals[1];
+                // Whichever of damage, shield or heal is named first after the number.
+                let first = |w: &str| after.find(w).unwrap_or(usize::MAX);
+                let (d, sh, he) = (first("damage"), first("shield"), first("health").min(first("heal")));
+                if sh < d && sh < he || (d == usize::MAX && he == usize::MAX && before.contains("shield")) {
+                    v.tank += val;
+                } else if he < d || (d == usize::MAX && (before.contains("heal") || before.contains("restor"))) {
+                    v.tank += val * if low.contains("second") && !low.contains(" over ") { m } else { 1.0 };
+                } else if d != usize::MAX || ((before.contains("deal") || before.contains("dealing")) && !after.contains('%')) {
+                    v.damage += val * m;
+                }
+            }
+        }
+    }
+    v
+}
+
+/// A unit's strength per 90 mana and its tier among units of its cost and kind.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Power {
+    /// What one cast does at 2 stars.
+    pub cast: CastValue,
+    /// Damage (carries) or shields and heals (tanks) per 90 mana, at 2 stars.
+    pub per90: f64,
+    /// "S" to "D" among the 1-, 2- or 3-cost units of its kind; "" for other
+    /// costs and for units that cannot be measured (manaless, ammo).
+    pub tier: String,
+    pub utility: Vec<String>,
+    /// Set by the player.
+    #[serde(default)]
+    pub edited: bool,
+}
+
+fn tier_of(score: f64) -> &'static str {
+    match score {
+        s if s >= 0.8 => "S",
+        s if s >= 0.6 => "A",
+        s if s >= 0.4 => "B",
+        s if s >= 0.2 => "C",
+        _ => "D",
+    }
+}
+
+/// Costs that get a tier list.
+pub const TIER_COSTS: [u8; 3] = [1, 2, 3];
+
+/// Every unit's power: what a cast does per 90 mana at 2 stars and, for 1-,
+/// 2- and 3-cost units, a tier among the units of the same cost and kind
+/// (tank or carry), with a little for each utility. The player's tier and utility
+/// changes (in `edits`) replace the reading.
+pub fn rank_units(data: &mut crate::model::Dataset, edits: &std::collections::BTreeMap<String, UnitEdit>) {
+    let mut measured: Vec<(String, u8, Kind, f64, usize)> = Vec::new();
+    for u in data.units.values_mut() {
+        let text = u.ability.as_ref().map_or("", |a| a.text.as_str());
+        let cast = cast_value(text, u.stats.attack_speed);
+        let kind = u.profile.as_ref().map_or(Kind::Carry, |p| p.kind);
+        let mana = u.stats.mana;
+        let special = mana < 10.0 || u.role.contains("(ammo)") || u.role.contains("(time)") || u.role.contains("manaless");
+        let raw = if kind == Kind::Tank { cast.tank } else { cast.damage };
+        let per90 = if special { 0.0 } else { raw * 90.0 / mana };
+        let util = utility(text);
+        if !special && per90 > 0.0 && TIER_COSTS.contains(&u.cost) {
+            measured.push((u.api.clone(), u.cost, kind, per90, util.len()));
+        }
+        u.power = Some(Power { cast, per90, tier: String::new(), utility: util, edited: false });
+    }
+    for (api, cost, kind, value, utils) in &measured {
+        let peers: Vec<f64> = measured.iter().filter(|m| m.1 == *cost && m.2 == *kind).map(|m| m.3).collect();
+        let below = peers.iter().filter(|p| **p < *value).count() as f64;
+        let pct = if peers.len() > 1 { below / (peers.len() - 1) as f64 } else { 0.5 };
+        let score = pct * 0.85 + (*utils as f64 * 0.06).min(0.24);
+        if let Some(p) = data.units.get_mut(api).and_then(|u| u.power.as_mut()) {
+            p.tier = tier_of(score).into();
+        }
+    }
+    for (api, e) in edits {
+        if let Some(p) = data.units.get_mut(api).and_then(|u| u.power.as_mut()) {
+            if let Some(t) = &e.tier {
+                p.tier = t.clone();
+                p.edited = true;
+            }
+            if let Some(u) = &e.utility {
+                p.utility = u.clone();
+                p.edited = true;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod power_tests {
+    use super::*;
+
+    #[test]
+    fn utility_comes_from_the_ability_only() {
+        let annie = "Gain 325/375/525/700 (AP) Shield for 4 seconds. Unleash a cone of fire, dealing 80/120/180/305 (AP) magic damage to enemies. 1% Burn and Wound them for 4 seconds.";
+        assert_eq!(utility(annie), vec!["burn", "wound"]);
+        let taric = "Grant 275/350/500/650 (AP) Shield to Taric and a nearby damaged ally for 4 seconds.";
+        assert_eq!(utility(taric), vec!["shield_allies"]);
+        let nasus = "Create a field. While active, heal 100/130/225/335 (AP) each second and allies within the field heal 20/30/50/75 (AP). Enemies are Captivated.\nCaptivated enemies grant bonuses to Classical champions.";
+        assert_eq!(utility(nasus), vec!["heal_allies"]);
+        let ksante = "Charge, Stunning them for 1.25 seconds. After charging, Taunt nearby enemies.\nHeartsteel Upgrade: Gain 25 Armor and shred them.";
+        assert_eq!(utility(ksante), vec!["stun", "taunt"], "the trait upgrade's shred is not the unit's");
+        assert!(utility("Hurl a fireball.").is_empty());
+        assert_eq!(utility("Malzahar: 30% Shredding enemies."), vec!["shred"]);
+    }
+
+    #[test]
+    fn cast_values_at_two_stars() {
+        let c = |t: &str| cast_value(t, 0.75);
+        assert_eq!(c("After a brief delay, deal 440/660/1000/1700 (AP) magic damage to the current target.").damage, 660.0);
+        assert_eq!(c("Convene the K/DA fan club, throwing 3 confetti streams at the target that each deal 70/105/155/275 (AP) magic damage.").damage, 315.0);
+        let sett = c("Passive: Gain 30% more max Health from all sources.\nActive: Heal 228/260.5/310.5/361 (APHP). Strike the target twice, dealing 49/88/159/229.5 (HP) physical damage on each hit.");
+        assert_eq!((sett.tank, sett.damage), (260.5, 176.0));
+        let braum = c("Gain 385/523/731.5 (APHP) Shield for 4 seconds. Then slam the ground, dealing 120/180/300 (AP) magic damage to adjacent enemies and Stunning them for 1.5 seconds.");
+        assert_eq!((braum.tank, braum.damage), (523.0, 180.0));
+        assert_eq!(c("Become boisterous for 5 seconds, restoring 79/100/135.5/174 (HPAP) Health per second and dealing 117/182.5/284.5/437 (HPAP) bonus magic damage on attack.").tank, 500.0);
+        assert_eq!(c("The next 6 attacks have 50% (AP) Attack Speed and are replaced with flurries of 3 arrows. Each arrow deals 35/53/80/135 (AD) physical damage.").damage, 53.0 * 18.0);
+        assert_eq!(c("Release a stream of notes, dealing 550/825/1240/2110 (AP) magic damage over 2.5 seconds.").damage, 825.0, "already a total");
+        assert_eq!(c("Passive: Every 3rd attack deals 120/180/270 (AD) physical damage.").damage, 0.0);
+        // Taric: a shield for him and a damaged ally is not damage.
+        let taric = c("Grant 275/350/500/650 (AP) Shield to Taric and a nearby damaged ally for 4 seconds.");
+        assert_eq!((taric.tank, taric.damage), (350.0, 0.0));
+        // Viego: the swords are counted in the sentence before.
+        assert_eq!(c("Summon 11 swords around the target. After a brief delay, impale them, dealing 29/45/70 (ADAP) physical damage per sword.").damage, 45.0 * 11.0);
+        // Xayah: a count that is itself a list.
+        assert_eq!(c("Summon 30/30/60 feathers that strike the target, each dealing 26/40/166 (ADAP) physical damage and reducing Armor by 1.").damage, 40.0 * 30.0);
+        // Yunara: an attack change for the rest of combat, about 15 seconds of attacks.
+        assert_eq!(cast_value("For the rest of combat, attacks fire an additional orb that deals 17/26/40/68 (ADAP) physical damage.", 0.7).damage, 26.0 * 11.0);
+    }
+
+    #[test]
+    fn tiers_within_cost_and_kind() {
+        use crate::model::{Ability, Dataset, Unit, UnitStats};
+        let unit = |api: &str, cost: u8, role: &str, mana: f64, text: &str| {
+            (api.to_string(), Unit { api: api.into(), name: api.into(), cost, role: role.into(), stats: UnitStats { mana, ..Default::default() }, ability: Some(Ability { text: text.into(), ..Default::default() }), ..Default::default() })
+        };
+        let mut d = Dataset {
+            units: [
+                unit("Big", 2, "Magic Caster", 50.0, "Deal 400/800/1200 (AP) magic damage."),
+                unit("Mid", 2, "Magic Caster", 50.0, "Deal 300/500/900 (AP) magic damage."),
+                unit("Low", 2, "Magic Caster", 90.0, "Deal 100/200/300 (AP) magic damage."),
+                unit("Tank", 2, "Magic Tank", 60.0, "Gain 300/400/500 (AP) Shield."),
+                unit("Gnar", 1, "Hybrid Specialist (ammo)", 3.0, "Every 3rd attack deals 120/180/270 (AD) damage."),
+                unit("Five", 5, "Magic Caster", 50.0, "Deal 900/1500/9999 (AP) magic damage."),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        apply_edits(&mut d, &Default::default());
+        rank_units(&mut d, &Default::default());
+        let tier = |a: &str| d.units[a].power.as_ref().unwrap().tier.clone();
+        assert_eq!((tier("Big"), tier("Mid"), tier("Low")), ("S".to_string(), "B".to_string(), "D".to_string()));
+        assert_eq!(d.units["Big"].power.as_ref().unwrap().per90, 800.0 * 90.0 / 50.0);
+        assert_eq!(tier("Tank"), "B", "alone among 2-cost tanks: the middle");
+        assert_eq!(tier("Gnar"), "", "ammo units are not measured per mana");
+        assert_eq!(tier("Five"), "", "tier lists are for 1-3 costs");
+        assert!(d.units["Five"].power.as_ref().unwrap().per90 > 0.0, "but its value is still measured");
+        let mut edits = std::collections::BTreeMap::new();
+        edits.insert("Low".to_string(), UnitEdit { tier: Some("A".into()), utility: Some(vec!["stun".into()]), ..Default::default() });
+        rank_units(&mut d, &edits);
+        let low = d.units["Low"].power.clone().unwrap();
+        assert_eq!((low.tier.as_str(), low.utility.clone(), low.edited), ("A", vec!["stun".to_string()], true));
     }
 }

@@ -749,7 +749,12 @@ pub fn tft_data(app: AppHandle, state: State<AppState>, refresh: bool) -> Result
     let raw = tft::fetch::load(&dir, refresh).map_err(|e| format!("could not load comps from tftflow.com: {e}"))?;
     let mut data = raw.clone();
     tft::fetch::localize(&mut data, &dir);
-    tft::units::apply_edits(&mut data, &read_tft_edits(&state).units);
+    {
+        let edits = read_tft_edits(&state);
+        tft::units::apply_edits(&mut data, &edits.units);
+        tft::units::rank_units(&mut data, &edits.units);
+        tft::traits::apply_edits(&mut data, &edits.traits);
+    }
     *state.tft.lock().unwrap() = Some(data.clone());
     if !tft::fetch::missing_images(&raw, &dir).is_empty() && !state.tft_images.swap(true, std::sync::atomic::Ordering::SeqCst) {
         std::thread::spawn(move || {
@@ -757,7 +762,12 @@ pub fn tft_data(app: AppHandle, state: State<AppState>, refresh: bool) -> Result
             let state = app.state::<AppState>();
             let mut data = raw;
             tft::fetch::localize(&mut data, &dir);
-            tft::units::apply_edits(&mut data, &read_tft_edits(&state).units);
+            {
+        let edits = read_tft_edits(&state);
+        tft::units::apply_edits(&mut data, &edits.units);
+        tft::units::rank_units(&mut data, &edits.units);
+        tft::traits::apply_edits(&mut data, &edits.traits);
+    }
             *state.tft.lock().unwrap() = Some(data);
             state.tft_images.store(false, std::sync::atomic::Ordering::SeqCst);
             if saved > 0 {
@@ -812,6 +822,8 @@ pub fn tft_save_edits(state: State<AppState>, edits: tft::packages::Edits) -> Re
     let mut guard = state.tft.lock().unwrap();
     let data = guard.as_mut().ok_or("The comps are not loaded yet.")?;
     tft::units::apply_edits(data, &edits.units);
+    tft::units::rank_units(data, &edits.units);
+    tft::traits::apply_edits(data, &edits.traits);
     Ok(tft::packages::analyze(data, &edits))
 }
 

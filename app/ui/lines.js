@@ -125,7 +125,9 @@ function augIco(api, cls) {
 }
 function traitIco(api, cls) {
   const t = traitOf(api);
-  return tftImg(t && t.icon, t ? t.name : api, "trait " + (cls || ""));
+  const el = tftImg(t && t.icon, "", "trait " + (cls || ""));
+  el.dataset.trait = api;
+  return el;
 }
 function unitIco(api, cls) {
   const u = unitOf(api);
@@ -1130,6 +1132,10 @@ function unitCard(api) {
         h("div", { class: "nm" }, u.name, h("span", { class: "cost c" + u.cost }, u.cost), un ? h("span", { class: "lockt" }, "🔒 unlockable") : null),
         h("div", { class: "dim small" }, u.role || ""),
         profileChips(u.profile))),
+    u.power ? h("div", { class: "pw" },
+      u.power.tier ? h("span", { class: "tft-tier t-" + u.power.tier.toLowerCase() + " sm" }, u.power.tier) : null,
+      u.power.per90 ? h("span", { class: "small" }, h("b", { class: "num" }, Math.round(u.power.per90)), h("span", { class: "dim" }, ` ${u.profile && u.profile.kind === "tank" ? "shield/heal" : "damage"} per 90 mana (2★)`)) : h("span", { class: "dim small" }, "not measured per mana"),
+      u.power.utility.map((k) => h("span", { class: "util" }, UTIL_NAMES[k] || k))) : null,
     u.traits.length ? h("div", { class: "tft-traits" }, u.traits.map((t) => h("span", { class: "tft-trait" }, traitIco(t, "sm"), traitName(t)))) : null,
     h("div", { class: "stats" },
       stat("HP", fmt(st.hp)), stat("Mana", st.mana ? `${fmt(st.initial_mana)}/${fmt(st.mana)}` : "–"), stat("AD", fmt(st.damage)), stat("AS", fmt(st.attack_speed, 2)),
@@ -1152,17 +1158,44 @@ function unitCard(api) {
     u.profile && u.profile.why && u.profile.why.length ? h("div", { class: "why dim small" }, `Category read from its role and ability (“${u.profile.why.join("”, “")}”).`) : null);
 }
 
+const UTIL_NAMES = { stun: "Stun", sunder: "Sunder", shred: "Shred", burn: "Burn", wound: "Wound", heal_allies: "Heals allies", shield_allies: "Shields allies", buff_allies: "Buffs allies",
+  knock_up: "Knock up", taunt: "Taunt", slow: "Slow / chill", weaken: "Weaken", execute: "Execute", true_damage: "True damage", mana_reave: "Mana reave" };
+const SCOPE_NAMES = { teamwide: "Teamwide", selfish: "Selfish", other: "Other" };
+const VALUE_NAMES = { flat: "Flat", percent: "%" };
+
+function traitTags(t) {
+  const g = t && t.tags;
+  if (!g) return null;
+  return h("span", { class: "tft-profile" }, h("span", { class: "pc scope-" + g.scope }, SCOPE_NAMES[g.scope]), g.value ? h("span", { class: "pc value-" + g.value }, VALUE_NAMES[g.value]) : null,
+    g.edited ? h("span", { class: "pc" }, "set by you") : null);
+}
+
+/** Everything about a trait, shown on hover: like tftflow's tooltip, with its tags. */
+function traitCard(api) {
+  const t = traitOf(api);
+  if (!t) return null;
+  const units = Object.values(lines.data.units).filter((u) => u.traits.includes(api) && u.cost > 0).sort((a, b) => a.cost - b.cost);
+  const unique = t.breakpoints.length === 1 && t.breakpoints[0] <= 1;
+  return h("div", { class: "tft-card trait" },
+    h("div", { class: "top" },
+      h("span", { class: "badge big" }, tftImg(t.icon, t.name)),
+      h("div", {}, h("div", { class: "nm" }, t.name), h("div", { class: "dim small" }, unique ? "Unique trait" : `Breakpoints ${t.breakpoints.join(" / ")}`), traitTags(t))),
+    t.desc ? h("div", { class: "at" }, t.desc) : null,
+    t.effects.length ? h("div", { class: "effects" }, t.effects.map(([n, e], i) => h("div", { class: "eff " + ((t.styles || [])[i] || "") }, h("span", { class: "bp" }, n), h("span", {}, e)))) : null,
+    units.length ? h("div", { class: "tft-board" }, units.map((u) => unitIco(u.api, "sm"))) : null);
+}
+
 /** Show a unit's card when the mouse is over any unit icon. */
 (() => {
   let card = null, current = null;
   const hide = () => { if (card) card.remove(); card = null; current = null; };
   document.addEventListener("mouseover", (e) => {
-    const el = e.target.closest && e.target.closest("[data-unit]");
+    const el = e.target.closest && e.target.closest("[data-unit], [data-trait]");
     if (!el || !lines.data || !document.getElementById("lines") || !document.getElementById("lines").contains(el)) { if (!el) hide(); return; }
     if (current === el) return;
     hide();
     current = el;
-    card = unitCard(el.dataset.unit);
+    card = el.dataset.unit ? unitCard(el.dataset.unit) : traitCard(el.dataset.trait);
     if (!card) return;
     document.body.append(card);
     const r = el.getBoundingClientRect(), c = card.getBoundingClientRect();
@@ -1190,6 +1223,72 @@ async function saveUnitEdit(api, edit) {
 }
 
 function unitsView() {
+  const mode = lines.unitsMode || "table";
+  const modes = h("div", { class: "seg" }, [["table", "Units"], ["tiers", "Tier lists"], ["traits", "Traits"]].map(([k, l]) =>
+    h("button", { class: mode === k ? "active" : "", onclick: () => { lines.unitsMode = k; renderLines(); } }, l)));
+  if (mode === "tiers") return h("div", { class: "tft-entries" }, modes, tierListsView());
+  if (mode === "traits") return h("div", { class: "tft-entries" }, modes, traitsTableView());
+  return h("div", { class: "tft-entries" }, modes, unitsTableView());
+}
+
+/** Utility tags as chips (× removes) and a list to add one. */
+function utilityEditor(u, edit) {
+  const cur = (u.power && u.power.utility) || [];
+  const set = (list) => edit(u, { utility: list });
+  return h("span", { class: "utils" },
+    cur.map((k) => h("button", { class: "util", title: "Remove", onclick: () => set(cur.filter((x) => x !== k)) }, UTIL_NAMES[k] || k, " ×")),
+    h("select", { class: "add", onchange: (e) => { if (e.target.value) set([...cur, e.target.value]); } },
+      h("option", { value: "" }, "+"), Object.entries(UTIL_NAMES).filter(([k]) => !cur.includes(k)).map(([k, l]) => h("option", { value: k }, l))));
+}
+
+/** 1-, 2- and 3-cost units, carries and tanks, by tier. */
+function tierListsView() {
+  const units = usedUnits().filter((u) => u.cost >= 1 && u.cost <= 3 && u.power && u.profile);
+  const col = (cost) => h("div", { class: "card tft-sec tierlist" },
+    h("h3", {}, h("span", { class: "cost c" + cost }, cost), `${cost}-cost`),
+    ["carry", "tank"].map((kind) => {
+      const mine = units.filter((u) => u.cost === cost && u.profile.kind === kind);
+      const rows = ["S", "A", "B", "C", "D"].map((t) => [t, mine.filter((u) => u.power.tier === t).sort((a, b) => b.power.per90 - a.power.per90)]);
+      const none = mine.filter((u) => !u.power.tier);
+      return h("div", { class: "kindblock" }, h("div", { class: "kind" }, kind === "carry" ? "Carries" : "Tanks"),
+        rows.map(([t, us]) => h("div", { class: "trow" }, h("span", { class: "tft-tier t-" + t.toLowerCase() }, t),
+          h("div", { class: "us" }, us.map((u) => h("span", { class: "tu" }, unitIco(u.api), h("span", { class: "nm" }, u.name), h("span", { class: "v num" }, Math.round(u.power.per90)),
+            u.power.utility.length ? h("span", { class: "uu" }, u.power.utility.map((k) => UTIL_NAMES[k] || k).join(", ")) : null))))),
+        none.length ? h("div", { class: "trow none" }, h("span", { class: "dim small" }, "Not measured"), h("div", { class: "us" }, none.map((u) => unitIco(u.api, "sm")))) : null);
+    }));
+  return h("div", {},
+    h("p", { class: "dim" }, "What one cast does at 2 stars for 90 mana (damage for carries, shields and heals for tanks), against the other units of the same cost and kind, with a little for utility. Change a tier in the Units list. Manaless and ammo units are not measured per mana."),
+    h("div", { class: "tierlists" }, [1, 2, 3].map(col)));
+}
+
+/** Every trait with its tags, changeable. */
+function traitsTableView() {
+  const traits = Object.values(lines.data.traits).filter((t) => !(t.breakpoints.length === 1 && t.breakpoints[0] <= 1)).sort((a, b) => a.name.localeCompare(b.name));
+  const save = async (api, change) => {
+    const e = lines.edits;
+    e.traits = e.traits || {};
+    if (change) e.traits[api] = { ...(e.traits[api] || {}), ...change }; else delete e.traits[api];
+    try { lines.analysis = await invoke("tft_save_edits", { edits: e }); lines.data = await invoke("tft_data", { refresh: false }); } catch (err) { fail(err); }
+    renderLines();
+  };
+  const sel = (value, options, onchange) => h("select", { onchange: (e) => onchange(e.target.value) }, options.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+  return h("div", {},
+    h("p", { class: "dim" }, "Teamwide traits buff the whole team (units without the trait too), Selfish ones only their own units, Other ones are not unit buffs (economy, summons…). Flat buffs (e.g. 22 Armor) are worth most early; % buffs on the units you care about grow late. Read from each trait's text; change any of them."),
+    h("div", { class: "card tft-sec" }, h("table", { class: "tft-table units" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Trait"), h("th", {}, "Breakpoints"), h("th", {}, "Scope"), h("th", {}, "Value"), h("th", {}, "What it does"), h("th", {}, ""))),
+      h("tbody", {}, traits.map((t) => {
+        const g = t.tags || {};
+        return h("tr", { class: g.edited ? "edited" : "" },
+          h("td", {}, h("span", { class: "nm" }, traitIco(t.api, "sm"), h("b", {}, t.name))),
+          h("td", { class: "num" }, t.breakpoints.join(" / ")),
+          h("td", {}, sel(g.scope, [["teamwide", "Teamwide"], ["selfish", "Selfish"], ["other", "Other"]], (v) => save(t.api, { scope: v }))),
+          h("td", {}, sel(g.value || "", [["", "–"], ["flat", "Flat"], ["percent", "%"]], (v) => save(t.api, { value: v || null }))),
+          h("td", { class: "dim small desc" }, (t.desc || "").split("\n")[0].slice(0, 140)),
+          h("td", {}, g.edited ? h("button", { class: "ghost", onclick: () => save(t.api, null) }, "Reset") : null));
+      })))));
+}
+
+function unitsTableView() {
   const q = (lines.unitsQuery || "").trim().toLowerCase();
   const f = lines.unitsFilter || "all";
   const all = usedUnits().filter((u) => u.profile);
@@ -1211,11 +1310,11 @@ function unitsView() {
   const search = h("input", { type: "text", id: "tft-units-q", placeholder: "Filter by name, role or trait…", value: lines.unitsQuery || "",
     oninput: (e) => { lines.unitsQuery = e.target.value; const pos = e.target.selectionStart; renderLines(); const el = $("tft-units-q"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } });
   return h("div", { class: "tft-entries" },
-    h("p", { class: "dim" }, "Every unit's category, read from its role and ability: tanks heal or shield; carries deal consistent, burst or damage-over-time damage to a single target or an area. Change any of them: your changes show everywhere (hover cards included), are kept in tftflow/packages.json and survive refreshes; Reset brings back the reading."),
+    h("p", { class: "dim" }, "Every unit's category, read from its role and ability: tanks heal or shield; carries deal consistent, burst or damage-over-time damage to a single target or an area. Per 90 mana is what one cast does at 2 stars (damage for carries, shields and heals for tanks) for 90 mana; the tier compares 1-, 2- and 3-cost units with the others of their cost and kind, with a little for utility. Utility comes from the ability only, not traits. Change any of it: your changes show everywhere, are kept in tftflow/packages.json and survive refreshes; Reset brings back the reading."),
     h("div", { class: "tft-entries-bar" }, h("div", { class: "tft-search", style: "width:340px" }, icon("search"), search), h("span", { class: "dim" }, `${shown.length} of ${all.length}`)),
     h("div", { class: "tft-held" }, filters.map(([k, l, n]) => h("button", { class: "tft-chip" + (f === k ? " on" : ""), onclick: () => { lines.unitsFilter = k; renderLines(); } }, l, h("span", { class: "dim" }, ` ${n}`)))),
     h("div", { class: "card tft-sec" }, h("table", { class: "tft-table units" },
-      h("thead", {}, h("tr", {}, h("th", {}, "Unit"), h("th", {}, "Role"), h("th", {}, "Kind"), h("th", {}, "Sustain / damage"), h("th", {}, "Targets"), h("th", {}, "Damage type"), h("th", {}, ""))),
+      h("thead", {}, h("tr", {}, h("th", {}, "Unit"), h("th", {}, "Role"), h("th", {}, "Kind"), h("th", {}, "Sustain / damage"), h("th", {}, "Targets"), h("th", {}, "Damage type"), h("th", {}, "Tier"), h("th", {}, "Per 90 mana"), h("th", {}, "Utility"), h("th", {}, ""))),
       h("tbody", {}, shown.map((u) => {
         const p = u.profile;
         return h("tr", { class: p.edited ? "edited" : "" },
@@ -1227,7 +1326,10 @@ function unitsView() {
             : sel(p.damage, [["consistent", "Consistent DPS"], ["burst", "Burst"], ["damage_over_time", "Damage over time"]], (v) => edit(u, { kind: "carry", damage: v }))),
           h("td", {}, p.kind === "carry" ? sel(p.targets, [["single", "Single target"], ["area", "AoE"]], (v) => edit(u, { kind: "carry", targets: v })) : h("span", { class: "dim" }, "–")),
           h("td", {}, sel(p.damage_type || "", [["", "–"], ["AD", "AD"], ["AP", "AP"], ["AD + AP", "AD + AP"]], (v) => edit(u, { damage_type: v }))),
-          h("td", { class: "small" }, p.edited
+          h("td", {}, sel((u.power && u.power.tier) || "", [["", "–"], ["S", "S"], ["A", "A"], ["B", "B"], ["C", "C"], ["D", "D"]], (v) => edit(u, { tier: v }))),
+          h("td", { class: "num" }, u.power && u.power.per90 ? Math.round(u.power.per90) : "–"),
+          h("td", {}, utilityEditor(u, edit)),
+          h("td", { class: "small" }, p.edited || (u.power && u.power.edited)
             ? h("button", { class: "ghost", onclick: () => saveUnitEdit(u.api, null) }, "Reset")
             : h("span", { class: "dim", title: (p.why || []).join(", ") }, p.why && p.why.length ? `“${p.why[0]}”` : "")));
       })))));

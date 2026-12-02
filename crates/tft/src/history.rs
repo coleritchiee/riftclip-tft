@@ -316,7 +316,7 @@ mod tests {
         Dataset {
             units: [unit("DA_Vayne19", "Vayne"), unit("DA_Zac19", "Zac"), unit("DA_Gnar19", "Gnar"), unit("DA_Draven19", "Draven"), unit("DA_Olaf19", "Olaf")].into_iter().collect(),
             items: [item("DA_GuinsoosRageblade", "Guinsoo's Rageblade"), item("DA_InfinityEdge", "Infinity Edge")].into_iter().collect(),
-            traits: [("DA_Trickshot19".to_string(), Trait { api: "DA_Trickshot19".into(), name: "Trickshot".into(), icon: String::new(), breakpoints: vec![2, 3, 4], styles: vec![] })].into_iter().collect(),
+            traits: [("DA_Trickshot19".to_string(), Trait { api: "DA_Trickshot19".into(), name: "Trickshot".into(), icon: String::new(), breakpoints: vec![2, 3, 4], styles: vec![], ..Default::default() })].into_iter().collect(),
             comps: vec![
                 Comp { id: 7, name: "Trickshots".into(), board: ["DA_Vayne19", "DA_Zac19", "DA_Gnar19", "DA_Draven19", "DA_Olaf19"].map(String::from).to_vec(), ..Default::default() },
                 Comp { id: 8, name: "Other".into(), board: ["DA_Olaf19", "DA_Zac19"].map(String::from).to_vec(), ..Default::default() },
