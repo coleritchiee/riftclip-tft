@@ -1,0 +1,16 @@
+[package]
+name = "tft"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+default = ["client"]
+# Downloading from tftflow.com. Everything else is pure and testable anywhere.
+client = ["dep:reqwest"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+scraper = "0.24"
+reqwest = { version = "0.13", optional = true, default-features = false, features = ["blocking", "native-tls"] }
