@@ -189,6 +189,8 @@ pub struct AppSettings {
     pub tft_vod_level: [f32; 4],
     /// Where a VOD shows the placement when a game ends ("4th").
     pub tft_vod_placement: [f32; 4],
+    /// Where a VOD shows the streak badge by the gold.
+    pub tft_vod_streak: [f32; 4],
     /// Fetch tracked players' new games every few hours while Riftclip runs.
     pub tft_streamers_autosync: bool,
     /// yt-dlp or streamlink (installed by the player), which gives ffmpeg
@@ -256,6 +258,7 @@ impl Default for AppSettings {
             tft_vod_traits: [0.0, 0.17, 0.15, 0.6],
             tft_vod_level: [0.15, 0.815, 0.1, 0.045],
             tft_vod_placement: [0.3, 0.2, 0.4, 0.45],
+            tft_vod_streak: [0.5, 0.8, 0.06, 0.05],
             tft_streamers_autosync: true,
             tft_stream_tool: String::new(),
             tft_rank_by_ladder: true,

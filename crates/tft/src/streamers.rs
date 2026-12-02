@@ -70,6 +70,10 @@ pub struct Observation {
     /// Every trait in the panel, active or not (to work out the units).
     #[serde(default)]
     pub all_traits: Vec<(String, u32)>,
+    /// The streak shown by the gold: positive a win streak, negative a loss
+    /// streak.
+    #[serde(default)]
+    pub streak: Option<i32>,
 }
 
 impl Observation {
@@ -121,6 +125,16 @@ pub struct VodGame {
     /// When each level was first seen: (level, stage-round).
     #[serde(default)]
     pub levels: Vec<(u8, (u8, u8))>,
+    /// How the early game went, from the streak shown in stage 2 up to 3-2:
+    /// "win" (a win streak of 5 or more), "loss" (5 or more losses) or
+    /// "mixed"; none when no streak was read.
+    #[serde(default)]
+    pub streak: Option<String>,
+    /// The longest win and loss streaks seen then.
+    #[serde(default)]
+    pub max_win: u32,
+    #[serde(default)]
+    pub max_loss: u32,
     /// The tftflow opener it is closest to, if any.
     pub opener: Option<String>,
     /// Packages whose traits the opener has.
@@ -503,6 +517,9 @@ pub fn summarize(game: &[Observation], data: &Dataset, analysis: Option<&Analysi
         stages: by_stage.iter().filter(|(_, o)| !o.traits.is_empty()).map(|(s, o)| (*s, o.traits.clone())).collect(),
         from_level: game.iter().any(|o| o.stage.is_none() && o.level.is_some()),
         levels: level_ups(game),
+        streak: streak_kind(game).map(|(k, _, _)| k.to_string()),
+        max_win: streak_kind(game).map_or(0, |(_, w, _)| w),
+        max_loss: streak_kind(game).map_or(0, |(_, _, l)| l),
         opener_traits,
         opener_units,
         opener_units_exact,
@@ -514,6 +531,28 @@ pub fn summarize(game: &[Observation], data: &Dataset, analysis: Option<&Analysi
         placement: None,
         match_id: None,
     }
+}
+
+/// Streaks of this length or longer make an early game a win or a loss streak.
+pub const STREAK: u32 = 5;
+
+/// How a game's early stage went, from the streaks read in stage 2 up to
+/// 3-2: ("win" | "loss" | "mixed", longest win streak, longest loss streak).
+pub fn streak_kind(game: &[Observation]) -> Option<(&'static str, u32, u32)> {
+    let early: Vec<i32> = game.iter().filter(|o| o.when().is_some_and(|s| s.0 == 2 || s <= (3, 2)) && o.when().is_some_and(|s| s.0 >= 2)).filter_map(|o| o.streak).collect();
+    if early.is_empty() {
+        return None;
+    }
+    let w = early.iter().filter(|s| **s > 0).max().copied().unwrap_or(0) as u32;
+    let l = early.iter().filter(|s| **s < 0).map(|s| -s).max().unwrap_or(0) as u32;
+    let kind = if w >= STREAK && w >= l {
+        "win"
+    } else if l >= STREAK {
+        "loss"
+    } else {
+        "mixed"
+    };
+    Some((kind, w, l))
 }
 
 /// When each level was first seen, from frames where both the stage and
@@ -756,6 +795,9 @@ pub struct ProAdvice {
     pub levels: Vec<LevelRow>,
     /// The closest games, closest first.
     pub examples: Vec<ProGame>,
+    /// How those early games went: win streaks, loss streaks, mixed.
+    #[serde(default)]
+    pub streaks: [u32; 3],
 }
 
 /// How much a tracked player's opener looks like the player's units (0..1):
@@ -799,7 +841,17 @@ pub fn pro_advice(store: &Store, units: &[String], data: &Dataset) -> ProAdvice 
     // Level-ups in those games, as the overview counts them.
     let sub = Store { vods: similar.iter().map(|(_, r, g)| VodRecord { player: r.player.clone(), games: vec![(*g).clone()], ..Default::default() }).collect(), ..Default::default() };
     let levels = overview(&sub, None, data).levels;
+    let mut streaks = [0u32; 3];
+    for (_, _, g) in &similar {
+        match g.streak.as_deref() {
+            Some("win") => streaks[0] += 1,
+            Some("loss") => streaks[1] += 1,
+            Some(_) => streaks[2] += 1,
+            None => {}
+        }
+    }
     ProAdvice {
+        streaks,
         games: similar.len() as u32,
         avg_placement: avg(&places),
         into,
@@ -930,6 +982,9 @@ pub struct OpenerRow {
     /// Comps it ended as: (comp id, games, average placement where known).
     pub into: Vec<(Option<u64>, u32, Option<f64>)>,
     pub avg_placement: Option<f64>,
+    /// Games where the early streak was read: win streaks, loss streaks, mixed.
+    #[serde(default)]
+    pub streaks: [u32; 3],
 }
 
 fn opener_key(g: &VodGame, data: &Dataset) -> String {
@@ -965,6 +1020,12 @@ pub fn opener_stats(records: &[VodRecord], data: &Dataset) -> Vec<OpenerRow> {
             }
             let e = rows.entry(key.clone()).or_insert_with(|| (OpenerRow { opener: key, traits: g.opener_traits.clone(), ..Default::default() }, BTreeMap::new(), BTreeMap::new(), Vec::new()));
             e.0.games += 1;
+            match g.streak.as_deref() {
+                Some("win") => e.0.streaks[0] += 1,
+                Some("loss") => e.0.streaks[1] += 1,
+                Some(_) => e.0.streaks[2] += 1,
+                None => {}
+            }
             if !r.player.is_empty() && !e.0.players.contains(&r.player) {
                 e.0.players.push(r.player.clone());
             }
@@ -1010,6 +1071,20 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn early_streaks() {
+        let o = |stage: (u8, u8), streak: Option<i32>| Observation { stage: Some(stage), streak, ..Default::default() };
+        let win = vec![o((1, 4), Some(3)), o((2, 1), Some(4)), o((2, 3), Some(6)), o((3, 2), Some(7)), o((4, 1), Some(-2))];
+        assert_eq!(streak_kind(&win), Some(("win", 7, 0)), "stage 4 doesn't count");
+        let loss = vec![o((2, 1), Some(-2)), o((2, 5), Some(-5)), o((3, 1), Some(-6))];
+        assert_eq!(streak_kind(&loss), Some(("loss", 0, 6)));
+        let mixed = vec![o((2, 1), Some(2)), o((2, 3), Some(-1)), o((2, 5), Some(3))];
+        assert_eq!(streak_kind(&mixed), Some(("mixed", 3, 1)));
+        assert_eq!(streak_kind(&[o((2, 1), None)]), None);
+        let g = summarize(&loss, &data(), None);
+        assert_eq!((g.streak.as_deref(), g.max_loss), (Some("loss"), 6));
     }
 
     #[test]

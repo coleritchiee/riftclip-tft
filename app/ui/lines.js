@@ -631,6 +631,7 @@ function proCard() {
   const into = a.into.filter(([c]) => c !== null && comp(c)).slice(0, 4);
   return h("div", { class: "card tft-pro" },
     h("h3", {}, "Top players from boards like yours", h("span", { class: "r dim" }, `${a.games} game${a.games === 1 ? "" : "s"} from tracked VODs${a.avg_placement ? ` · average ${a.avg_placement.toFixed(2)}` : ""}`)),
+    a.streaks && a.streaks[0] + a.streaks[1] + a.streaks[2] ? h("div", {}, h("span", { class: "dim small" }, "Their early game "), streakMix(a.streaks)) : null,
     into.length ? h("div", {}, h("span", { class: "dim small" }, "Went into "), h("span", { class: "tft-held" }, into.map(([c, n, avgp]) => compChip(c, `×${n}${avgp ? ` · ${avgp.toFixed(1)}` : ""}`)))) : null,
     a.levels.length ? h("div", { class: "tft-pro-levels" }, h("span", { class: "dim small" }, "Levelled "), a.levels.map((l) => h("span", { class: "lv" }, h("b", {}, `${l.level}`), ` at ${sr(l.top4 || l.avg)}`))) : null,
     h("div", { class: "tft-pro-ex" }, a.examples.slice(0, 3).map((g) => h("div", { class: "ex" },
@@ -1849,7 +1850,9 @@ function streamersView() {
   const sortBy = st.openerSort || "strong";
   // Strongest: average placement, pulled toward 4.5 when there are few games.
   // Pulled toward 4.5 by six games' worth, so one lucky game can't top it.
-  const score = (o) => o.avg_placement === null || o.avg_placement === undefined ? 9 : (o.avg_placement * o.games + 4.5 * 6) / (o.games + 6);
+  // Games without a placement still count: pros chose the opener, so it sits at
+  // neutral until placements say more.
+  const score = (o) => o.avg_placement === null || o.avg_placement === undefined ? 4.5 : (o.avg_placement * o.games + 4.5 * 6) / (o.games + 6);
   const openers = [...ov.openers].sort(sortBy === "strong" ? (a, b) => score(a) - score(b) : (a, b) => b.games - a.games);
   const openersCard = h("div", { class: "card tft-sec" },
     h("h3", {}, "Openers and what they became", h("span", { class: "r dim" }, `${vodGames} games read`)),
@@ -1857,7 +1860,7 @@ function streamersView() {
     openers.length ? h("table", { class: "tft-table" },
       h("thead", {}, h("tr", {}, h("th", {}, "Opener (stage 2)"), h("th", {}, "Games"), scope ? null : h("th", {}, "Players"), h("th", {}, "Avg place"), h("th", {}, "Played into"))),
       h("tbody", {}, openers.map((o) => h("tr", {},
-        h("td", {}, h("b", {}, o.opener), o.units && o.units.length ? h("div", { class: "tft-units-row" }, o.units.map((u) => unitIco(u, "sm"))) : null, h("div", {}, traitList2(o.traits))),
+        h("td", {}, h("b", {}, o.opener), streakMix(o.streaks), o.units && o.units.length ? h("div", { class: "tft-units-row" }, o.units.map((u) => unitIco(u, "sm"))) : null, h("div", {}, traitList2(o.traits))),
         h("td", { class: "num" }, o.games),
         scope ? null : h("td", { class: "dim small" }, o.players.map(short).join(", ") || "–"),
         h("td", { class: "num" }, o.avg_placement !== null && o.avg_placement !== undefined ? o.avg_placement.toFixed(2) : "–"),
@@ -1892,7 +1895,7 @@ function streamersView() {
           h("span", { class: "r" }, h("button", { class: "ghost danger", onclick: (e) => { e.stopPropagation(); invoke("tft_vod_delete", { source: r.source }).then(loadStreamers).catch(fail); } }, "Delete"), icon(open ? "chevl" : "chevr"))),
         open ? r.games.map((g, i) => h("div", { class: "tft-vodgame" },
           g.placement ? placeBadge(g.placement) : h("span", { class: "tft-place" }, "?"),
-          h("div", { class: "meta" }, h("b", {}, `Game ${i + 1} · ${hms(g.start)}`), h("span", { class: "dim small" }, g.opener ? `Opener: ${g.opener}` : "Opener: not one of tftflow's")),
+          h("div", { class: "meta" }, h("b", {}, `Game ${i + 1} · ${hms(g.start)}`), h("span", { class: "dim small" }, g.opener ? `Opener: ${g.opener}` : "Opener: not one of tftflow's"), streakTag(g)),
           h("div", { class: "path" },
             h("span", { class: "step" }, h("span", { class: "dim small" }, "Stage 2"), g.opener_units && g.opener_units.length ? h("span", { class: "tft-units-row", title: g.opener_units_exact ? "fits every trait count" : "closest fit to the trait counts" }, g.opener_units.map((u) => unitIco(u, "sm"))) : null, traitList2(g.opener_traits)),
             (() => { const s3 = g.stages.filter(([s]) => s[0] === 3).pop(); return s3 ? [h("span", { class: "arrow" }, "→"), h("span", { class: "step" }, h("span", { class: "dim small" }, `Stage ${s3[0][0]}-${s3[0][1]}`), traitList2(s3[1]))] : null; })(),
@@ -2090,6 +2093,21 @@ function contestTag(m) {
   const se = 2.291 * Math.sqrt(1 / (m.alone.n + 20) + 1 / (m.contested.n + 20));
   return h("span", { class: "tft-contest", title: `Alone ${m.alone.shrunk.toFixed(2)} (${m.alone.n} boards); with another player on it ${m.contested.shrunk.toFixed(2)} (${m.contested.n}). Shared in ${Math.round(m.contest_rate * 100)}% of its games.` },
     deltaTag({ delta: d, z: d / se, est: { n: m.contested.n } }), h("span", { class: "dim small" }, ` ${Math.round(m.contest_rate * 100)}%`));
+}
+
+/** How often an opener was played on a win streak, a loss streak or mixed
+ * (stage 2 to 3-2, read from the streak badge). */
+function streakMix(st) {
+  if (!st || !(st[0] + st[1] + st[2])) return null;
+  const n = st[0] + st[1] + st[2];
+  return h("span", { class: "tft-streaks", title: `Early game in ${n} game${n === 1 ? "" : "s"} with the streak read: win streak (5+) ${st[0]}, loss streak (5+) ${st[1]}, mixed ${st[2]}` },
+    st[0] ? h("span", { class: "w" }, `🔥${st[0]}`) : null, st[1] ? h("span", { class: "l" }, `❄${st[1]}`) : null, st[2] ? h("span", { class: "m" }, `±${st[2]}`) : null);
+}
+
+function streakTag(g) {
+  if (!g.streak) return null;
+  const t = { win: `🔥 win streak ${g.max_win}`, loss: `❄ loss streak ${g.max_loss}`, mixed: "± mixed" }[g.streak];
+  return h("span", { class: "tft-streaktag " + g.streak, title: `Longest win streak ${g.max_win}, loss streak ${g.max_loss} (stage 2 to 3-2)` }, t);
 }
 
 /** On a line card: how the comp does on the ladder. */

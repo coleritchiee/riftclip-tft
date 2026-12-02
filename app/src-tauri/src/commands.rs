@@ -1476,7 +1476,7 @@ pub fn watch_all(app: &AppHandle, only: Option<String>) -> Result<usize, String>
     let result = (|| -> Result<usize, String> {
         let mut ocr = FrameOcr(recorder::screen_text::ScreenText::new().map_err(|e| format!("text recognition is not available: {e}"))?);
         let r = |a: [f32; 4]| (a[0], a[1], a[2], a[3]);
-        let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level), placement: r(settings.tft_vod_placement) };
+        let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level), placement: r(settings.tft_vod_placement), streak: r(settings.tft_vod_streak) };
         let analysis = tft::packages::analyze(&data, &read_tft_edits(&state));
         // What to read: (player, VOD, Riot game, seconds into the VOD).
         let store = read_streamers(&state);
@@ -1744,7 +1744,7 @@ pub fn read_video(state: &AppState, file: &std::path::Path, player: &str, starte
     let data = tft_dataset(state).ok_or("Open TFT lines once so the comps are loaded.")?;
     let mut ocr = FrameOcr(recorder::screen_text::ScreenText::new().map_err(|e| format!("text recognition is not available: {e}"))?);
     let r = |a: [f32; 4]| (a[0], a[1], a[2], a[3]);
-    let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level), placement: r(settings.tft_vod_placement) };
+    let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits), level: r(settings.tft_vod_level), placement: r(settings.tft_vod_placement), streak: r(settings.tft_vod_streak) };
     let obs = tft::vod::analyze(ffmpeg.path(), file, every, &layout, &mut ocr, &data, &mut |done, total| {
         progress(done, total);
         !state.tft_vod_stop.load(Ordering::SeqCst)

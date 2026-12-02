@@ -977,3 +977,11 @@ button.util { padding: 1px 6px; }
 .tft-search-row .tft-search { flex: 1; }
 .tft-expand { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .tft-expand .ico { width: 14px; height: 14px; }
+.tft-streaks { display: inline-flex; gap: 6px; margin-left: 8px; font-size: 12px; font-weight: 700; vertical-align: middle; }
+.tft-streaks .w { color: #ff9f43; }
+.tft-streaks .l { color: #6bb8ff; }
+.tft-streaks .m { color: var(--dim); }
+.tft-streaktag { font-size: 11.5px; font-weight: 700; }
+.tft-streaktag.win { color: #ff9f43; }
+.tft-streaktag.loss { color: #6bb8ff; }
+.tft-streaktag.mixed { color: var(--dim); }

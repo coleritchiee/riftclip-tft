@@ -27,11 +27,18 @@ pub struct VodLayout {
     pub level: Rect,
     /// Where the placement shows when a game ends for the player ("4th").
     pub placement: Rect,
+    /// The streak badge by the gold (a flame for wins, ice for losses).
+    #[serde(default = "default_streak")]
+    pub streak: Rect,
+}
+
+fn default_streak() -> Rect {
+    VodLayout::default().streak
 }
 
 impl Default for VodLayout {
     fn default() -> Self {
-        VodLayout { stage: (0.36, 0.0, 0.14, 0.045), traits: (0.0, 0.17, 0.15, 0.6), level: (0.15, 0.815, 0.1, 0.045), placement: (0.3, 0.2, 0.4, 0.45) }
+        VodLayout { stage: (0.36, 0.0, 0.14, 0.045), traits: (0.0, 0.17, 0.15, 0.6), level: (0.15, 0.815, 0.1, 0.045), placement: (0.3, 0.2, 0.4, 0.45), streak: (0.5, 0.8, 0.06, 0.05) }
     }
 }
 
@@ -146,6 +153,13 @@ pub fn analyze(ffmpeg: &Path, file: &Path, every: f64, layout: &VodLayout, ocr: 
             progress(duration / 3.0 + i as f64 * every / 3.0, duration)
         })?;
     }
+    // The streak badge, for frames placed in a game.
+    crops(ffmpeg, file, every, layout.streak, 160, (w, h), |i, px, cw, ch| {
+        if let Some(o) = obs.get_mut(i).filter(|o| o.when().is_some()) {
+            o.streak = read_streak(px, cw, ch, ocr);
+        }
+        true
+    })?;
     let mut stopped = false;
     crops(ffmpeg, file, every, layout.traits, 420, (w, h), |i, px, cw, ch| {
         let t = i as f64 * every;
@@ -270,6 +284,8 @@ pub fn watch_window(
         if o.when().is_some() {
             let (px, cw, ch) = crop(&frame, w, h, layout.traits);
             read_panel(&mut o, &ocr.text(&px, cw, ch)?, data);
+            let (px, cw, ch) = crop(&frame, w, h, layout.streak);
+            o.streak = read_streak(&px, cw, ch, ocr);
         }
         let done = o.when().is_some_and(|s| s >= until);
         obs.push(o);
@@ -279,6 +295,34 @@ pub fn watch_window(
     }
     progress(total, total);
     Ok(obs)
+}
+
+/// The streak in a crop of the badge by the gold: its colour says which kind
+/// (warm flame: wins; cold ice: losses) and the text its length. Positive
+/// for wins, negative for losses; none when there is no badge.
+pub fn read_streak(bgra: &[u8], width: u32, height: u32, ocr: &mut dyn Ocr) -> Option<i32> {
+    let (mut warm, mut cold) = (0usize, 0usize);
+    for px in bgra.chunks_exact(4) {
+        let (b, g, r) = (px[0] as i32, px[1] as i32, px[2] as i32);
+        if r > 170 && g > 50 && g < 190 && b < 100 && r - b > 110 {
+            warm += 1;
+        } else if b > 160 && r < 140 && b - r > 60 {
+            cold += 1;
+        }
+    }
+    let total = (width * height) as usize;
+    // At least 2% of the badge area in one colour, clearly more than the other.
+    let min = (total / 50).max(4);
+    let sign = if warm >= min && warm > cold * 2 {
+        1
+    } else if cold >= min && cold > warm * 2 {
+        -1
+    } else {
+        return None;
+    };
+    let text = ocr.text(bgra, width, height).ok()?;
+    let n: i32 = text.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty())?.parse().ok()?;
+    (1..=20).contains(&n).then_some(sign * n)
 }
 
 // ---------------------------------------------------------------- whole VODs without Riot's data
@@ -385,6 +429,22 @@ mod tests {
     use crate::model::Trait;
 
     #[test]
+    fn streak_badges_by_colour() {
+        struct Says(&'static str);
+        impl Ocr for Says {
+            fn text(&mut self, _: &[u8], _: u32, _: u32) -> Result<String, String> {
+                Ok(self.0.to_string())
+            }
+        }
+        // 10x10 BGRA: a quarter flame-orange, the rest dark.
+        let pic = |b: u8, g: u8, r: u8, n: usize| -> Vec<u8> { (0..100).flat_map(|i| if i < n { [b, g, r, 255] } else { [20, 20, 20, 255] }).collect() };
+        assert_eq!(read_streak(&pic(30, 120, 240, 25), 10, 10, &mut Says("5")), Some(5));
+        assert_eq!(read_streak(&pic(230, 140, 60, 25), 10, 10, &mut Says("x3")), Some(-3));
+        assert_eq!(read_streak(&pic(20, 20, 20, 0), 10, 10, &mut Says("4")), None, "no badge");
+        assert_eq!(read_streak(&pic(30, 120, 240, 25), 10, 10, &mut Says("")), None, "no number");
+    }
+
+    #[test]
     fn placements_and_games_from_readings() {
         assert_eq!(parse_placement("4th"), Some(4));
         assert_eq!(parse_placement("You placed 1st!"), Some(1));
@@ -485,7 +545,11 @@ mod tests {
     /// Reads back what a script says the screen shows at each crop.
     struct Script(Vec<&'static str>, usize);
     impl Ocr for Script {
-        fn text(&mut self, _: &[u8], _: u32, _: u32) -> Result<String, String> {
+        fn text(&mut self, _: &[u8], w: u32, _: u32) -> Result<String, String> {
+            // The streak badge's crops (6% of 1920 wide; 160 from a file) aren't scripted.
+            if w == 115 || w == 160 {
+                return Ok(String::new());
+            }
             let t = self.0.get(self.1).copied().unwrap_or("");
             self.1 += 1;
             Ok(t.to_string())

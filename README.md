@@ -174,7 +174,12 @@ instant replays. Marks on its timeline come from you:
   Augment stats aren't on the public pages. And **Watch VODs for openers** needs only yt-dlp: it
   lists a streamer's past broadcasts itself, finds each game in a VOD from the stage label (a frame
   every 90 s), reads each game's early boards, levels and opener as usual, and reads the placement
-  from the end-of-game banner. A Riot key adds exact placements, augments and comps per game.
+  from the end-of-game banner. Games without a placement still count: a pro chose that opener, so it
+  counts toward how often openers are played (and sits at neutral in "Strongest"). The streak
+  badge by the gold (a flame for wins, ice for losses) is read too, so each game's early stage (2-1
+  to 3-2) is a **win streak** (5+), a **loss streak** (5+) or **mixed**, shown on openers, games
+  and "Top players from boards like yours". A Riot key adds exact placements, augments and comps
+  per game.
 - **Streamers:** track top players by Riot ID (and Twitch channel). **Add top streamers** tracks
   Dishsoap, k3soju, Wasianiverson, Robinsongz, Setsuko, Kurumx and Milk by name; a player added
   without a tag gets it on the first sync (the usual tags are tried, and the account on the
