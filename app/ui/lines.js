@@ -663,11 +663,18 @@ function buildsView(c) {
 function componentMatrix(c) {
   if (!c.components.length) return null;
   const held = new Set(lines.inv.components);
+  // How each item does in this comp on the ladder, where it's clear.
+  const ladder = (mt.view && mt.view.report.comp_items && mt.view.report.comp_items[c.id]) || [];
+  const fx = (api) => ladder.find((x) => x.key === api && Math.abs(x.z) >= 1);
   return h("div", { class: "tft-matrix" },
-    h("div", { class: "dim small cap" }, "Which item each component goes into, higher priority first · gold ring core, green good"),
+    h("div", { class: "dim small cap" }, "Which item each component goes into, higher priority first · gold ring core, green good", ladder.length ? " · number: placement change in this comp on the ladder" : ""),
     h("div", { class: "rows" }, c.components.map((row) => h("div", { class: "row" + (held.has(row.component) ? " held" : "") },
       itemIco(row.component, "sm"), h("span", { class: "dim" }, "→"),
-      row.results.map(([api, label]) => h("span", { class: "res " + label.toLowerCase(), title: `${itemName(api)}${label === "Ok" ? "" : " (" + label.toLowerCase() + ")"}` }, itemIco(api, "sm")))))));
+      row.results.map(([api, label]) => {
+        const x = fx(api);
+        return h("span", { class: "res " + label.toLowerCase(), title: `${itemName(api)}${label === "Ok" ? "" : " (" + label.toLowerCase() + ")"}${x ? ` · on the ladder ${fmtDelta(x.delta)} in this comp (${x.est.n} boards)` : ""}` },
+          itemIco(api, "sm"), x ? h("span", { class: "fx " + (x.delta < 0 ? "up" : "down") }, fmtDelta(x.delta).replace("0.", ".")) : null);
+      })))));
 }
 
 function conditionsView(c, s) {
@@ -2022,7 +2029,7 @@ function ladderBar() {
     h("label", { class: "check", title: "Rank lines (and stage 1 holds) by tftflow's tiers moved toward these results, where there are enough boards" },
       h("input", { type: "checkbox", checked: v.rank_by_ladder, onchange: (e) => setRankByLadder(e.target.checked) }), "Rank lines with ladder results"),
     h("span", { class: "r" },
-      v.updated ? h("span", { class: "dim small" }, `updated ${ago(v.updated)} · `) : null,
+      v.updated ? h("span", { class: "small " + (Date.now() / 1000 - v.updated > 86400 ? "warn" : "dim"), title: Date.now() / 1000 - v.updated > 86400 ? "Over a day old: the meta may have moved. Collect now, or keep Riftclip running to collect every few hours." : "" }, `updated ${ago(v.updated)} · `) : null,
       collecting ? h("span", { class: "dim small" }, p && p.total ? `${p.stage} ${p.done}/${p.total}…` : "Collecting…")
         : h("button", { class: "ghost", title: "Download the newest matches of the top 50 Challenger players", onclick: () => invoke("tft_collect", { source: "challenger", players: 50, games: 10 }).then(() => { lines.exProgress = { stage: "Starting", done: 0, total: 0, finished: false }; renderLines(); }).catch(fail) }, icon("refresh"), "Collect now")));
 }
