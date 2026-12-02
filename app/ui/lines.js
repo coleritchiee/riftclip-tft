@@ -1352,6 +1352,33 @@ if (tauri.event) tauri.event.listen("tft-vod", (e) => {
   } else if (lines.view === "streamers") renderLines();
 }).catch(() => {});
 
+if (tauri.event) tauri.event.listen("tft-streamers-sync", (e) => {
+  const p = e.payload;
+  st.sync = p.finished ? null : p;
+  if (p.error) st.syncErrors = { ...(st.syncErrors || {}), [p.player]: p.error };
+  else if (p.player && st.syncErrors) delete st.syncErrors[p.player];
+  if (p.finished) { toast(`Fetched ${p.added} new game${p.added === 1 ? "" : "s"} from tracked players.`); loadStreamers(); }
+  else if (lines.view === "streamers") renderLines();
+}).catch(() => {});
+
+async function syncAll() {
+  try { await invoke("tft_streamers_sync_all"); st.sync = { done: 0, total: (st.view && st.view.players.length) || 0, player: "" }; renderLines(); } catch (e) { fail(e); }
+}
+
+async function addTop() {
+  try { const n = await invoke("tft_streamers_add_top"); toast(n ? `Tracking ${n} more streamer${n === 1 ? "" : "s"}. Fetching their games…` : "They're all tracked already."); await loadStreamers(); if (n) syncAll(); } catch (e) { fail(e); }
+}
+
+async function setAutosync(on) {
+  try { const s = { ...state.settings, tft_streamers_autosync: on }; await invoke("save_settings", { settings: s }); state.settings = s; } catch (e) { fail(e); }
+  renderLines();
+}
+
+function ago(unix) {
+  const m = Math.round((Date.now() / 1000 - unix) / 60);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+}
+
 async function loadStreamers() {
   try {
     if (!state.settings) state.settings = await invoke("get_settings");
@@ -1403,12 +1430,23 @@ function streamersView() {
   const me = state.settings && state.settings.riot_id;
   const players = [...new Set([...(me ? [me] : []), ...tracked.map((t) => t.riot_id)])];
 
+  const syncing = v.syncing || !!st.sync;
+  const auto = !state.settings || state.settings.tft_streamers_autosync !== false;
+  const errs = st.syncErrors || {};
   const playersCard = h("div", { class: "card tft-sec" },
     h("h3", {}, "Tracked players", h("span", { class: "r dim" }, "their games from Riot's API (your key); every board also goes into the Explorer")),
+    h("div", { class: "tft-entries-bar tft-sync-bar" },
+      h("button", { class: "primary", disabled: syncing, onclick: syncAll }, syncing ? (st.sync && st.sync.total ? `Fetching ${st.sync.done}/${st.sync.total}…` : "Fetching…") : "Sync all"),
+      h("button", { class: "ghost", onclick: addTop }, "Add top streamers"),
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: auto, onchange: (e) => setAutosync(e.target.checked) }), "Keep collecting (every 3 h while Riftclip runs)"),
+      h("span", { class: "dim small" }, v.synced_at ? `Last fetched ${ago(v.synced_at)}` : "Not fetched yet"),
+      state.settings && !state.settings.riot_api_key ? h("span", { class: "warn small" }, "Set your Riot API key in Settings first.") : null),
     v.players.length ? h("table", { class: "tft-table" },
       h("thead", {}, h("tr", {}, h("th", {}, "Player"), h("th", {}, "Twitch"), h("th", {}, "Games"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Plays most"), h("th", {}, ""))),
       h("tbody", {}, v.players.map((p) => h("tr", {},
-        h("td", {}, h("b", {}, p.tracked.riot_id), p.tracked.platform ? h("span", { class: "dim small" }, ` ${p.tracked.platform}`) : null),
+        h("td", {}, h("b", {}, p.tracked.riot_id), p.tracked.platform ? h("span", { class: "dim small" }, ` ${p.tracked.platform}`) : null,
+          !p.tracked.riot_id.includes("#") && !errs[p.tracked.riot_id] ? h("div", { class: "dim small" }, "tag found on first sync") : null,
+          errs[p.tracked.riot_id] ? h("div", { class: "warn small" }, errs[p.tracked.riot_id]) : null),
         h("td", { class: "dim" }, p.tracked.twitch || "–"),
         h("td", { class: "num" }, p.games),
         h("td", { class: "num" }, p.stats.overall.games ? p.stats.overall.avg_placement.toFixed(2) : "–"),
@@ -1417,13 +1455,13 @@ function streamersView() {
         h("td", { class: "acts" },
           h("button", { class: "ghost", disabled: !!st.busy, onclick: () => syncPlayer(p.tracked.riot_id) }, st.busy === p.tracked.riot_id ? "…" : "Sync"),
           p.tracked.twitch ? h("button", { class: "ghost", disabled: !!st.busy, onclick: () => twitchVods(p.tracked.riot_id) }, "VODs") : null,
-          h("button", { class: "ghost danger", onclick: () => setTracked(tracked.filter((t) => t.riot_id !== p.tracked.riot_id)) }, "Remove")))))) : h("p", { class: "dim" }, "No players yet: add top players and streamers by Riot ID."),
+          h("button", { class: "ghost danger", onclick: () => setTracked(tracked.filter((t) => t.riot_id !== p.tracked.riot_id)) }, "Remove")))))) : h("p", { class: "dim" }, "No players yet: add top streamers, or players by Riot ID."),
     h("div", { class: "tft-entries-bar" },
-      h("input", { type: "text", placeholder: "Riot ID: Name#TAG", value: st.add.riot_id, oninput: (e) => { st.add.riot_id = e.target.value; } }),
+      h("input", { type: "text", placeholder: "Riot ID (Name#TAG) or just the name", value: st.add.riot_id, oninput: (e) => { st.add.riot_id = e.target.value; } }),
       h("select", { onchange: (e) => { st.add.platform = e.target.value; } }, h("option", { value: "" }, "My server"), ["NA1", "EUW1", "EUN1", "KR", "JP1", "BR1", "LA1", "LA2", "OC1", "TR1", "RU", "ME1", "PH2", "SG2", "TH2", "TW2", "VN2"].map((x) => h("option", { value: x, selected: st.add.platform === x }, x))),
       h("input", { type: "text", placeholder: "Twitch channel (optional)", value: st.add.twitch, oninput: (e) => { st.add.twitch = e.target.value; } }),
       h("button", { class: "primary", onclick: () => {
-        if (!st.add.riot_id.includes("#")) { toast("A Riot ID looks like Name#TAG.", true); return; }
+        if (!st.add.riot_id.trim()) { toast("Enter a Riot ID or a player name.", true); return; }
         const t = { riot_id: st.add.riot_id.trim(), platform: st.add.platform, twitch: st.add.twitch.trim() };
         st.add = { riot_id: "", platform: "", twitch: "" };
         setTracked([...tracked.filter((x) => x.riot_id !== t.riot_id), t]);

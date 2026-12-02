@@ -1126,6 +1126,9 @@ pub struct StreamersView {
     /// Riftclip's own TFT recordings, to analyse the same way.
     recordings: Vec<RecordingRef>,
     analyzing: bool,
+    /// Tracked players' games are being fetched; when that last finished.
+    syncing: bool,
+    synced_at: Option<i64>,
 }
 
 /// Tracked players with their stats, what their openers turn into, the
@@ -1153,13 +1156,19 @@ pub fn tft_streamers(state: State<AppState>) -> StreamersView {
         vods: store.vods,
         recordings,
         analyzing: state.tft_vod_running.load(std::sync::atomic::Ordering::SeqCst),
+        syncing: state.tft_streamers_syncing.load(std::sync::atomic::Ordering::SeqCst),
+        synced_at: store.synced_at,
     }
 }
 
 #[tauri::command]
 pub fn tft_streamers_set_tracked(state: State<AppState>, tracked: Vec<tft::streamers::Tracked>) -> Result<(), String> {
     let mut store = read_streamers(&state);
-    store.tracked = tracked.into_iter().filter(|t| t.riot_id.contains('#')).collect();
+    // "Name#TAG", or just the name: the tag is found on the first sync.
+    store.tracked = tracked.into_iter().map(|mut t| {
+        t.riot_id = t.riot_id.trim().to_string();
+        t
+    }).filter(|t| !t.riot_id.is_empty() && !t.riot_id.ends_with('#')).collect();
     write_streamers(&state, &store)
 }
 
@@ -1167,30 +1176,131 @@ pub fn tft_streamers_set_tracked(state: State<AppState>, tracked: Vec<tft::strea
 /// matches also goes into the Explorer. Returns how many games were new.
 #[tauri::command(async)]
 pub fn tft_streamer_sync(state: State<AppState>, riot_id: String) -> Result<usize, String> {
-    let settings = crate::current_settings(&state);
+    sync_player(&state, &riot_id).map(|(_, n)| n)
+}
+
+/// Fetch one tracked player's new games. A player added by name alone gets
+/// their tag here and keeps it. Gives the Riot ID and how many games were new.
+pub fn sync_player(state: &AppState, riot_id: &str) -> Result<(String, usize), String> {
+    let settings = crate::current_settings(state);
     let api = tft::riot::RiotApi::new(&settings.riot_api_key).map_err(|_| "Set your Riot API key in Settings > Teamfight Tactics first.".to_string())?;
-    let mut store = read_streamers(&state);
+    let store = read_streamers(state);
     let platform = store.tracked.iter().find(|t| t.riot_id == riot_id).map(|t| t.platform.clone()).filter(|p| !p.is_empty()).unwrap_or(settings.riot_platform.clone());
-    let puuid = api.puuid_for(&riot_id, &platform)?;
-    let known: std::collections::BTreeSet<String> = store.games.get(&riot_id).map(|g| g.iter().map(|g| g.id.clone()).collect()).unwrap_or_default();
-    let data = tft_dataset(&state).unwrap_or_default();
+    let (full_id, puuid) = api.find_player(riot_id, &platform)?;
+    // Saved under the full Riot ID from now on.
+    if full_id != riot_id {
+        let mut store = read_streamers(state);
+        for t in store.tracked.iter_mut().filter(|t| t.riot_id == riot_id) {
+            t.riot_id = full_id.clone();
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        store.tracked.retain(|t| seen.insert(t.riot_id.clone()));
+        if let Some(g) = store.games.remove(riot_id) {
+            store.games.entry(full_id.clone()).or_default().extend(g);
+        }
+        for r in store.vods.iter_mut().filter(|r| r.player == riot_id) {
+            r.player = full_id.clone();
+        }
+        write_streamers(state, &store)?;
+    }
+    let store = read_streamers(state);
+    let known: std::collections::BTreeSet<String> = store.games.get(&full_id).map(|g| g.iter().map(|g| g.id.clone()).collect()).unwrap_or_default();
+    // A new player's last 60 games, then whatever is new.
+    let count = if known.is_empty() { 60 } else { 20 };
+    let data = tft_dataset(state).unwrap_or_default();
     let mut mine = Vec::new();
-    for id in api.match_ids(&puuid, &platform, 20)?.into_iter().filter(|id| !known.contains(id)) {
+    for id in api.match_ids(&puuid, &platform, count)?.into_iter().filter(|id| !known.contains(id)) {
         let m = api.match_data(&id, &platform)?;
         mine.extend(tft::history::parse_history(&m, &puuid));
         let mut boards = tft::history::parse_all(&m);
         boards.iter_mut().for_each(|g| tft::history::resolve(g, &data));
-        with_pool(&state, |p| tft::explorer::add_matches(p, boards));
+        with_pool(state, |p| tft::explorer::add_matches(p, boards));
     }
-    let _ = save_pool(&state);
-    let added = tft::history::merge(store.games.entry(riot_id.clone()).or_default(), mine);
+    let _ = save_pool(state);
+    // Read again: the file may have changed while the matches downloaded.
+    let mut store = read_streamers(state);
+    let added = tft::history::merge(store.games.entry(full_id.clone()).or_default(), mine);
     // Analysed VODs of the player find their matches now.
-    let games = store.games.get(&riot_id).cloned().unwrap_or_default();
-    for r in store.vods.iter_mut().filter(|r| r.player == riot_id) {
+    let games = store.games.get(&full_id).cloned().unwrap_or_default();
+    for r in store.vods.iter_mut().filter(|r| r.player == full_id) {
         tft::streamers::link_matches(r, &games, &data);
     }
+    write_streamers(state, &store)?;
+    Ok((full_id, added))
+}
+
+#[derive(Clone, Serialize)]
+pub struct PlayersSync {
+    pub done: usize,
+    pub total: usize,
+    pub player: String,
+    pub added: usize,
+    pub error: Option<String>,
+    pub finished: bool,
+}
+
+/// Fetch every tracked player's new games, one after another, sending
+/// progress as `tft-streamers-sync`. False when a sync is already running
+/// or there is nothing to do.
+pub fn sync_all(app: &AppHandle) -> bool {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<AppState>();
+    let players: Vec<String> = read_streamers(&state).tracked.into_iter().map(|t| t.riot_id).collect();
+    if players.is_empty() || state.tft_streamers_syncing.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let total = players.len();
+    let mut added_all = 0;
+    for (i, p) in players.iter().enumerate() {
+        let r = sync_player(&state, p);
+        let (player, added, error) = match r {
+            Ok((id, n)) => (id, n, None),
+            Err(e) => (p.clone(), 0, Some(e)),
+        };
+        added_all += added;
+        let key_refused = error.as_deref().is_some_and(|e| e.contains("key"));
+        let _ = app.emit("tft-streamers-sync", PlayersSync { done: i + 1, total, player, added, error, finished: false });
+        if key_refused {
+            break;
+        }
+    }
+    let mut store = read_streamers(&state);
+    store.synced_at = Some(now_unix());
+    let _ = write_streamers(&state, &store);
+    state.tft_streamers_syncing.store(false, Ordering::SeqCst);
+    let _ = app.emit("tft-streamers-sync", PlayersSync { done: total, total, player: String::new(), added: added_all, error: None, finished: true });
+    true
+}
+
+/// Start fetching every tracked player's games in the background.
+#[tauri::command]
+pub fn tft_streamers_sync_all(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    if crate::current_settings(&state).riot_api_key.trim().is_empty() {
+        return Err("Set your Riot API key in Settings > Teamfight Tactics first.".into());
+    }
+    if state.tft_streamers_syncing.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("Already fetching games.".into());
+    }
+    std::thread::spawn(move || {
+        sync_all(&app);
+    });
+    Ok(())
+}
+
+/// Track the built-in list of top streamers (those not tracked already).
+#[tauri::command]
+pub fn tft_streamers_add_top(state: State<AppState>) -> Result<usize, String> {
+    let mut store = read_streamers(&state);
+    let have = |name: &str, store: &tft::streamers::Store| store.tracked.iter().any(|t| t.riot_id.split('#').next().unwrap_or("").eq_ignore_ascii_case(name));
+    let mut n = 0;
+    for (name, platform, twitch) in tft::streamers::TOP_STREAMERS {
+        if !have(name, &store) {
+            store.tracked.push(tft::streamers::Tracked { riot_id: name.to_string(), platform: platform.to_string(), twitch: twitch.to_string() });
+            n += 1;
+        }
+    }
     write_streamers(&state, &store)?;
-    Ok(added)
+    Ok(n)
 }
 
 /// Reads video frames with Windows' text recognition.

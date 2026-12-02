@@ -37,7 +37,23 @@ pub struct Store {
     pub games: BTreeMap<String, Vec<crate::history::TftGame>>,
     #[serde(default)]
     pub vods: Vec<VodRecord>,
+    /// When every tracked player's games were last fetched (unix seconds).
+    #[serde(default)]
+    pub synced_at: Option<i64>,
 }
+
+/// Top TFT streamers to start tracking with, by the name they play under
+/// (the tag is looked up on the ladder) and their Twitch channel. Edit or
+/// remove them like any other tracked player.
+pub const TOP_STREAMERS: &[(&str, &str, &str)] = &[
+    ("Dishsoap", "NA1", "dishsoap"),
+    ("k3soju", "NA1", "k3soju"),
+    ("Wasianiverson", "NA1", "wasianiverson"),
+    ("Robinsongz", "NA1", "robinsongz"),
+    ("Setsuko", "NA1", "setsuko"),
+    ("Kurumx", "NA1", "kurumx"),
+    ("Milk", "EUW1", "milk"),
+];
 
 /// What was on screen at one moment of a VOD.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

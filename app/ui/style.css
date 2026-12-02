@@ -801,3 +801,9 @@ button.util { padding: 1px 6px; }
 .tierlist .trow.none .us { flex-direction: row; flex-wrap: wrap; }
 .tft-table td.desc { max-width: 520px; }
 .tierlist .tu .basis { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--s3); color: var(--dim); }
+.tft-entries-bar { flex-wrap: wrap; }
+.tft-sync-bar { margin-bottom: 12px; }
+.tft-sync-bar .primary { margin-left: 0; }
+.tft-sync-bar label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
+.tft-sync-bar label.check input { width: auto; }
+.warn { color: #f0b429; }

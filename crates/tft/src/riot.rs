@@ -69,6 +69,46 @@ impl RiotApi {
         v.get("puuid").and_then(Value::as_str).map(String::from).ok_or_else(|| "Riot API: no puuid in the answer".into())
     }
 
+    /// A puuid's Riot ID ("Name#TAG"), as the player spells it.
+    pub fn riot_id_of(&self, puuid: &str, platform: &str) -> Result<String, String> {
+        let v = self.get(&format!("https://{}.api.riotgames.com/riot/account/v1/accounts/by-puuid/{puuid}", account_host(platform)))?;
+        match (v.get("gameName").and_then(Value::as_str), v.get("tagLine").and_then(Value::as_str)) {
+            (Some(n), Some(t)) => Ok(format!("{n}#{t}")),
+            _ => Err("Riot API: no Riot ID in the answer".into()),
+        }
+    }
+
+    /// A player given as "Name#TAG", or as just their name: then the tags
+    /// players most often use are tried, and the account that is on the
+    /// server's Challenger, Grandmaster or Master ladder is taken (so a
+    /// look-alike account is not). Gives the Riot ID and the puuid.
+    pub fn find_player(&self, player: &str, platform: &str) -> Result<(String, String), String> {
+        let player = player.trim();
+        if player.contains('#') {
+            return Ok((player.to_string(), self.puuid_for(player, platform)?));
+        }
+        if player.is_empty() {
+            return Err("No player name.".into());
+        }
+        let mut found = Vec::new();
+        for tag in likely_tags(player, platform) {
+            match self.puuid_for(&format!("{player}#{tag}"), platform) {
+                Ok(p) => found.push(p),
+                Err(e) if e.ends_with("not found") => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if found.is_empty() {
+            return Err(format!("No account named {player} with a usual tag; add their tag (Name#TAG)."));
+        }
+        let mut ladder = Vec::new();
+        for tier in ["challenger", "grandmaster", "master"] {
+            ladder.extend(self.ladder(tier, platform)?);
+        }
+        let puuid = pick_ranked(&found, &ladder).ok_or_else(|| format!("{player}: no account with a usual tag is on the {} Master+ ladder; add their tag (Name#TAG).", platform.trim().to_ascii_uppercase()))?;
+        Ok((self.riot_id_of(&puuid, platform)?, puuid))
+    }
+
     /// The players of a ranked TFT ladder ("challenger", "grandmaster" or
     /// "master") on a server, by their puuids, highest LP first.
     pub fn ladder(&self, tier: &str, platform: &str) -> Result<Vec<String>, String> {
@@ -117,9 +157,42 @@ impl RiotApi {
     }
 }
 
+/// Tags to try for a player given without one: the server's ("NA1", "NA"),
+/// and the ones many players keep.
+pub fn likely_tags(name: &str, platform: &str) -> Vec<String> {
+    let p = platform.trim().to_ascii_uppercase();
+    let short: String = p.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+    let mut tags: Vec<String> = vec![p.clone(), short, "000".into(), "0000".into(), "001".into(), "1".into(), "TFT".into()];
+    let compact: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    if (3..=5).contains(&compact.chars().count()) {
+        tags.push(compact);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    tags.retain(|t| !t.is_empty() && seen.insert(t.to_ascii_lowercase()));
+    tags
+}
+
+/// The first of `found` that is on the ladder (listed highest LP first), the
+/// highest-ranked when several are.
+pub fn pick_ranked(found: &[String], ladder: &[String]) -> Option<String> {
+    ladder.iter().find(|p| found.contains(p)).cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn players_without_a_tag() {
+        let t = likely_tags("k3soju", "NA1");
+        assert_eq!(&t[..3], ["NA1", "NA", "000"]);
+        assert!(!t.contains(&"k3soju".to_string()));
+        assert!(likely_tags("Milk", "EUW1").contains(&"Milk".to_string()));
+        assert_eq!(likely_tags("x", "KR").iter().filter(|t| *t == "KR").count(), 1);
+        let (a, b, c) = ("a".to_string(), "b".to_string(), "c".to_string());
+        assert_eq!(pick_ranked(&[a.clone(), b.clone()], &[c.clone(), b.clone(), a.clone()]), Some(b));
+        assert_eq!(pick_ranked(&[a], &[c]), None);
+    }
 
     #[test]
     fn platforms_route_to_their_region() {

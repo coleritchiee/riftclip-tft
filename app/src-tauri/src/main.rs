@@ -66,6 +66,8 @@ pub struct AppState {
     /// A video is being read for the Streamers page; set the stop flag to stop it.
     pub tft_vod_running: std::sync::atomic::AtomicBool,
     pub tft_vod_stop: std::sync::atomic::AtomicBool,
+    /// Tracked players' games are being fetched.
+    pub tft_streamers_syncing: std::sync::atomic::AtomicBool,
     /// The TFT shop reader is running (cleared to stop it).
     pub tft_shop_reading: std::sync::atomic::AtomicBool,
     /// Icons for the Lines page are being downloaded.
@@ -501,6 +503,7 @@ fn main() {
         tft_shop_reading: std::sync::atomic::AtomicBool::new(false),
         tft_vod_running: std::sync::atomic::AtomicBool::new(false),
         tft_vod_stop: std::sync::atomic::AtomicBool::new(false),
+        tft_streamers_syncing: std::sync::atomic::AtomicBool::new(false),
         tft_pool: Mutex::new(None),
         tft_collecting: std::sync::atomic::AtomicBool::new(false),
         tft_collect_stop: std::sync::atomic::AtomicBool::new(false),
@@ -578,6 +581,8 @@ fn main() {
             commands::tft_vod_stop,
             commands::tft_vod_delete,
             commands::tft_twitch_vods,
+            commands::tft_streamers_sync_all,
+            commands::tft_streamers_add_top,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -656,6 +661,21 @@ fn main() {
                         }
                         *app.state::<AppState>().update.lock().unwrap() = Some(result);
                         std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+                    }
+                });
+            }
+            // Keep collecting tracked players' games: a few minutes after
+            // start, then every three hours (when turned on and a key is set).
+            {
+                let app = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(120));
+                    loop {
+                        let s = current_settings(&app.state::<AppState>());
+                        if s.tft_streamers_autosync && !s.riot_api_key.trim().is_empty() {
+                            commands::sync_all(&app);
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(3 * 3600));
                     }
                 });
             }
