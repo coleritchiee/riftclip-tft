@@ -21,6 +21,7 @@ engine = { path = "../../crates/engine", default-features = false }
 league = { path = "../../crates/league" }
 library = { path = "../../crates/library", default-features = false }
 proto = { path = "../../crates/proto" }
+tft = { path = "../../crates/tft" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon", "protocol-asset"] }

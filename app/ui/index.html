@@ -12,6 +12,7 @@
   <nav class="tabs" id="tabs">
     <button data-tab="matches" class="active"><span class="ti" data-icon="film"></span>Matches<span class="ct" id="count-matches"></span></button>
     <button data-tab="champselect" id="tab-champselect"><span class="ti" data-icon="users"></span>Champ select<span class="ct live-dot" id="cs-live" hidden>LIVE</span></button>
+    <button data-tab="lines"><span class="ti" data-icon="layers"></span>TFT lines</button>
     <button data-tab="clips"><span class="ti" data-icon="grid"></span>Clips<span class="ct" id="count-clips"></span></button>
     <button data-tab="favorites"><span class="ti" data-icon="star"></span>Favorites<span class="ct" id="count-favorites"></span></button>
     <button data-tab="settings"><span class="ti" data-icon="cog"></span>Settings</button>
@@ -33,6 +34,10 @@
 
   <section id="view-champselect" class="view pad" hidden>
     <div id="champselect"></div>
+  </section>
+
+  <section id="view-lines" class="view pad" hidden>
+    <div id="lines"></div>
   </section>
 
   <section id="view-clips" class="view pad" hidden>
@@ -58,5 +63,6 @@
 <div class="tip" id="tip" hidden></div>
 
 <script src="app.js"></script>
+<script src="lines.js"></script>
 </body>
 </html>

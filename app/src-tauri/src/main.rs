@@ -53,6 +53,8 @@ pub struct AppState {
     pub import_plan: Mutex<Option<engine::import::Plan>>,
     /// The last update check, or why it could not be done.
     pub update: Mutex<Option<Result<update::UpdateInfo, String>>>,
+    /// tftflow's comps for the Lines page, once loaded.
+    pub tft: Mutex<Option<tft::Dataset>>,
     commands: Mutex<Sender<Command>>,
     hotkeys: Mutex<Vec<(String, KeySpec, Hotkey)>>,
 }
@@ -418,6 +420,7 @@ fn main() {
         start_tab: Mutex::new(None),
         import_plan: Mutex::new(None),
         update: Mutex::new(None),
+        tft: Mutex::new(None),
         commands: Mutex::new(tx),
         hotkeys: Mutex::new(Vec::new()),
     };
@@ -471,6 +474,8 @@ fn main() {
             commands::set_audio_sync,
             commands::get_champ_select,
             commands::take_start_tab,
+            commands::tft_data,
+            commands::tft_rank,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

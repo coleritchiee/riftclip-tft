@@ -354,9 +354,9 @@ pub fn opgg_links(state: State<AppState>, match_id: i64) -> Result<OpggLinks, St
 }
 
 /// Sites the window may open links to.
-const LINK_SITES: [&str; 4] = ["https://www.op.gg/", "https://op.gg/", "https://www.onetricks.gg/", "https://summonerselect.com/"];
+const LINK_SITES: [&str; 5] = ["https://www.op.gg/", "https://op.gg/", "https://www.onetricks.gg/", "https://summonerselect.com/", "https://tftflow.com/"];
 
-/// Open a link in the default browser. Only op.gg and onetricks.gg links are accepted.
+/// Open a link in the default browser. Only links to the sites in `LINK_SITES` are accepted.
 #[tauri::command]
 pub fn open_opgg(url: String) -> Result<(), String> {
     if !LINK_SITES.iter().any(|site| url.starts_with(site)) || url.chars().any(|c| c.is_whitespace() || c == '"') {
@@ -725,4 +725,29 @@ pub fn update_install(state: State<AppState>) -> Result<(), String> {
     }
     crate::log(&state.base_dir, "installing an update (install.ps1 -Pull)");
     crate::update::install()
+}
+
+// ---------------------------------------------------------------- TFT lines
+
+/// tftflow's comps for the current set, with the units, items and augments
+/// the Lines page offers. Cached a day in the data folder (`tftflow`);
+/// `refresh` downloads again. Nothing is read from the game.
+#[tauri::command(async)]
+pub fn tft_data(state: State<AppState>, refresh: bool) -> Result<tft::Dataset, String> {
+    if !refresh {
+        if let Some(d) = state.tft.lock().unwrap().clone() {
+            return Ok(d);
+        }
+    }
+    let data = tft::fetch::load(&state.base_dir.join("tftflow"), refresh).map_err(|e| format!("could not load comps from tftflow.com: {e}"))?;
+    *state.tft.lock().unwrap() = Some(data.clone());
+    Ok(data)
+}
+
+/// Lines ranked against what the player entered, best first.
+#[tauri::command]
+pub fn tft_rank(state: State<AppState>, inventory: tft::Inventory) -> Result<Vec<tft::LineScore>, String> {
+    let guard = state.tft.lock().unwrap();
+    let data = guard.as_ref().ok_or("The comps are not loaded yet.")?;
+    Ok(tft::rank(data, &inventory))
 }

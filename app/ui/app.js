@@ -203,6 +203,7 @@ const ICONS = {
   calendar: "M7 2h2v2h6V2h2v2h3v18H4V4h3zm-1 8v10h12V10zm0-4v2h12V6z",
   chevl: "M15 5l-7 7 7 7-1.4 1.4L5.2 12l8.4-8.4z",
   chevr: "M9 5l7 7-7 7 1.4 1.4 8.4-8.4-8.4-8.4z",
+  layers: "M12 2l10 5-10 5L2 7zm-7.8 8.4L12 14.3l7.8-3.9L22 11.5l-10 5-10-5zm0 4.5L12 18.8l7.8-3.9L22 16l-10 5-10-5z",
   scissors: "M6 3a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm0 12a3 3 0 1 1 0 6 3 3 0 0 1 0-6zm2.2-6.3L20 18v2h-2l-9.3-8.3zM20 4v2l-6.3 5.6-1.4-1.3L18 4z",
 };
 
@@ -411,8 +412,9 @@ function showTab(tab) {
   state.tab = tab;
   for (const b of $("tabs").children) b.classList.toggle("active", b.dataset.tab === tab);
   const shown = tab === "favorites" ? "clips" : tab;
-  for (const t of ["matches", "champselect", "clips", "settings"]) $("view-" + t).hidden = t !== shown;
+  for (const t of ["matches", "champselect", "lines", "clips", "settings"]) $("view-" + t).hidden = t !== shown;
   if (tab === "champselect") renderChampSelect();
+  if (tab === "lines") openLines();
   // A font picked in Settings but not saved is only a preview.
   if (tab !== "settings" && state.settings) applyHeadingFont(state.settings.heading_font);
   state.clipsOnlyFavorites = tab === "favorites";
