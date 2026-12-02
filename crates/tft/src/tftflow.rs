@@ -343,14 +343,15 @@ pub fn parse_traits(global: &Value) -> BTreeMap<String, Trait> {
     };
     map.iter()
         .map(|(api, v)| {
-            let mut breakpoints: Vec<u32> = v
+            let mut effects: Vec<(u32, String)> = v
                 .get("effects")
                 .and_then(Value::as_array)
-                .map(|e| e.iter().filter_map(|e| str_field(e, "minUnits").parse().ok()).collect())
+                .map(|e| e.iter().filter_map(|e| Some((str_field(e, "minUnits").parse().ok()?, str_field(e, "prestige").to_lowercase()))).collect())
                 .unwrap_or_default();
-            breakpoints.sort_unstable();
-            breakpoints.dedup();
-            let t = Trait { api: api.clone(), name: str_field(v, "name"), icon: abs(&str_field(v, "icon_url")), breakpoints };
+            effects.sort_by_key(|e| e.0);
+            effects.dedup_by_key(|e| e.0);
+            let (breakpoints, styles) = effects.into_iter().unzip();
+            let t = Trait { api: api.clone(), name: str_field(v, "name"), icon: abs(&str_field(v, "icon_url")), breakpoints, styles };
             (api.clone(), t)
         })
         .collect()

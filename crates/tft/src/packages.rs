@@ -488,7 +488,7 @@ mod tests {
         (api.into(), Unit { api: api.into(), name: api.into(), cost, icon: String::new(), traits: traits.iter().map(|s| s.to_string()).collect() })
     }
     fn tr(api: &str, bps: &[u32]) -> (String, Trait) {
-        (api.into(), Trait { api: api.into(), name: api.into(), icon: String::new(), breakpoints: bps.to_vec() })
+        (api.into(), Trait { api: api.into(), name: api.into(), icon: String::new(), breakpoints: bps.to_vec(), styles: vec![] })
     }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

@@ -228,6 +228,10 @@ pub struct Trait {
     pub icon: String,
     /// Unit counts at which it becomes active, lowest first.
     pub breakpoints: Vec<u32>,
+    /// The look of each breakpoint, lower case: "bronze", "silver", "gold",
+    /// "prismatic" or "unique".
+    #[serde(default)]
+    pub styles: Vec<String>,
 }
 
 impl Trait {
