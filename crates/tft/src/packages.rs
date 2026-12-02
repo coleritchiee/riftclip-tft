@@ -95,6 +95,9 @@ pub struct Edits {
     pub packages: EditList,
     #[serde(default)]
     pub feeders: EditList,
+    /// Unit categories the player changed, by unit API name.
+    #[serde(default)]
+    pub units: BTreeMap<String, crate::units::UnitEdit>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

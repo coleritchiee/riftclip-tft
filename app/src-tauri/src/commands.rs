@@ -749,6 +749,7 @@ pub fn tft_data(app: AppHandle, state: State<AppState>, refresh: bool) -> Result
     let raw = tft::fetch::load(&dir, refresh).map_err(|e| format!("could not load comps from tftflow.com: {e}"))?;
     let mut data = raw.clone();
     tft::fetch::localize(&mut data, &dir);
+    tft::units::apply_edits(&mut data, &read_tft_edits(&state).units);
     *state.tft.lock().unwrap() = Some(data.clone());
     if !tft::fetch::missing_images(&raw, &dir).is_empty() && !state.tft_images.swap(true, std::sync::atomic::Ordering::SeqCst) {
         std::thread::spawn(move || {
@@ -756,6 +757,7 @@ pub fn tft_data(app: AppHandle, state: State<AppState>, refresh: bool) -> Result
             let state = app.state::<AppState>();
             let mut data = raw;
             tft::fetch::localize(&mut data, &dir);
+            tft::units::apply_edits(&mut data, &read_tft_edits(&state).units);
             *state.tft.lock().unwrap() = Some(data);
             state.tft_images.store(false, std::sync::atomic::Ordering::SeqCst);
             if saved > 0 {
@@ -807,8 +809,9 @@ pub fn tft_save_edits(state: State<AppState>, edits: tft::packages::Edits) -> Re
     let text = serde_json::to_string_pretty(&edits).map_err(|e| e.to_string())?;
     let tmp = file.with_extension("part");
     std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| format!("could not save {}: {e}", file.display()))?;
-    let guard = state.tft.lock().unwrap();
-    let data = guard.as_ref().ok_or("The comps are not loaded yet.")?;
+    let mut guard = state.tft.lock().unwrap();
+    let data = guard.as_mut().ok_or("The comps are not loaded yet.")?;
+    tft::units::apply_edits(data, &edits.units);
     Ok(tft::packages::analyze(data, &edits))
 }
 

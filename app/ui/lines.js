@@ -1176,6 +1176,63 @@ function unitCard(api) {
   document.addEventListener("scroll", hide, true);
 })();
 
+// ---------------------------------------------------------------- units
+
+async function saveUnitEdit(api, edit) {
+  const e = lines.edits;
+  e.units = e.units || {};
+  if (edit) e.units[api] = edit; else delete e.units[api];
+  try {
+    lines.analysis = await invoke("tft_save_edits", { edits: e });
+    lines.data = await invoke("tft_data", { refresh: false });
+  } catch (err) { fail(err); }
+  renderLines();
+}
+
+function unitsView() {
+  const q = (lines.unitsQuery || "").trim().toLowerCase();
+  const f = lines.unitsFilter || "all";
+  const all = usedUnits().filter((u) => u.profile);
+  const matches = (u) => {
+    const p = u.profile;
+    if (f !== "all" && ![p.kind, p.sustain, p.damage, p.targets].includes(f) && !(f === "edited" && p.edited) && !(f === "unlockable" && u.unlock)) return false;
+    return !q || u.name.toLowerCase().includes(q) || u.role.toLowerCase().includes(q) || u.traits.some((t) => traitName(t).toLowerCase().includes(q));
+  };
+  const shown = all.filter(matches);
+  const count = (k) => all.filter((u) => [u.profile.kind, u.profile.sustain, u.profile.damage, u.profile.targets].includes(k)).length;
+  const filters = [["all", "All", all.length], ["tank", "Tanks", count("tank")], ["healing", "Healing", count("healing")], ["shielding", "Shielding", count("shielding")],
+    ["carry", "Carries", count("carry")], ["consistent", "Consistent", count("consistent")], ["burst", "Burst", count("burst")], ["damage_over_time", "DoT", count("damage_over_time")],
+    ["single", "Single target", count("single")], ["area", "AoE", count("area")], ["unlockable", "Unlockable", all.filter((u) => u.unlock).length], ["edited", "Changed by you", all.filter((u) => u.profile.edited).length]];
+  const edit = (u, change) => {
+    const cur = (lines.edits.units || {})[u.api] || {};
+    saveUnitEdit(u.api, { ...cur, ...change });
+  };
+  const sel = (value, options, onchange) => h("select", { onchange: (e) => onchange(e.target.value) }, options.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+  const search = h("input", { type: "text", id: "tft-units-q", placeholder: "Filter by name, role or trait…", value: lines.unitsQuery || "",
+    oninput: (e) => { lines.unitsQuery = e.target.value; const pos = e.target.selectionStart; renderLines(); const el = $("tft-units-q"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } });
+  return h("div", { class: "tft-entries" },
+    h("p", { class: "dim" }, "Every unit's category, read from its role and ability: tanks heal or shield; carries deal consistent, burst or damage-over-time damage to a single target or an area. Change any of them: your changes show everywhere (hover cards included), are kept in tftflow/packages.json and survive refreshes; Reset brings back the reading."),
+    h("div", { class: "tft-entries-bar" }, h("div", { class: "tft-search", style: "width:340px" }, icon("search"), search), h("span", { class: "dim" }, `${shown.length} of ${all.length}`)),
+    h("div", { class: "tft-held" }, filters.map(([k, l, n]) => h("button", { class: "tft-chip" + (f === k ? " on" : ""), onclick: () => { lines.unitsFilter = k; renderLines(); } }, l, h("span", { class: "dim" }, ` ${n}`)))),
+    h("div", { class: "card tft-sec" }, h("table", { class: "tft-table units" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Unit"), h("th", {}, "Role"), h("th", {}, "Kind"), h("th", {}, "Sustain / damage"), h("th", {}, "Targets"), h("th", {}, "Damage type"), h("th", {}, ""))),
+      h("tbody", {}, shown.map((u) => {
+        const p = u.profile;
+        return h("tr", { class: p.edited ? "edited" : "" },
+          h("td", {}, h("span", { class: "nm" }, unitIco(u.api, "sm"), h("b", {}, u.name), h("span", { class: "cost c" + u.cost }, u.cost))),
+          h("td", { class: "dim" }, u.role),
+          h("td", {}, sel(p.kind, [["tank", "Tank"], ["carry", "Carry"]], (v) => edit(u, { kind: v }))),
+          h("td", {}, p.kind === "tank"
+            ? sel(p.sustain, [["healing", "Healing"], ["shielding", "Shielding"]], (v) => edit(u, { kind: "tank", sustain: v }))
+            : sel(p.damage, [["consistent", "Consistent DPS"], ["burst", "Burst"], ["damage_over_time", "Damage over time"]], (v) => edit(u, { kind: "carry", damage: v }))),
+          h("td", {}, p.kind === "carry" ? sel(p.targets, [["single", "Single target"], ["area", "AoE"]], (v) => edit(u, { kind: "carry", targets: v })) : h("span", { class: "dim" }, "–")),
+          h("td", {}, sel(p.damage_type || "", [["", "–"], ["AD", "AD"], ["AP", "AP"], ["AD + AP", "AD + AP"]], (v) => edit(u, { damage_type: v }))),
+          h("td", { class: "small" }, p.edited
+            ? h("button", { class: "ghost", onclick: () => saveUnitEdit(u.api, null) }, "Reset")
+            : h("span", { class: "dim", title: (p.why || []).join(", ") }, p.why && p.why.length ? `“${p.why[0]}”` : "")));
+      })))));
+}
+
 // ---------------------------------------------------------------- page
 
 function renderLines() {
@@ -1183,13 +1240,13 @@ function renderLines() {
   if (!box) return;
   const d = lines.data;
   const updated = d ? new Date(d.fetched_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"], ["explorer", "Explorer"]].map(([v, label]) =>
+  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["units", "Units"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"], ["explorer", "Explorer"]].map(([v, label]) =>
     h("button", { class: lines.view === v ? "active" : "", onclick: () => setLinesView(v) }, label,
       d && lines.analysis && (v === "packages" || v === "feeders") ? h("span", { class: "dim" }, ` ${lines.analysis[v].length}`) : null,
       v === "tags" && d ? h("span", { class: "dim" }, ` ${Object.keys(taggedUnits()).length}`) : null)));
   const head = h("div", { class: "page-head" },
     h("h1", {}, "TFT lines"), tabs,
-    d ? h("span", { class: "pill" }, `${d.set} · ${d.comps.length} comps · updated ${updated}`) : null,
+    d ? h("span", { class: "pill", title: `tftflow.com, updated ${updated}` }, `${d.set.replace(/^TFTSet/, "Set ")} · ${d.comps.length} comps`) : null,
     h("span", { style: "margin-left:auto;display:flex;gap:6px" },
       h("button", { class: "ghost", disabled: lines.loading, onclick: () => openLines(true) }, lines.loading ? "Loading…" : "Refresh comps"),
       h("button", { disabled: !d, onclick: () => changeInv((inv) => { inv.components = []; inv.items = []; inv.units = []; inv.augments = []; inv.conditions = []; }) }, "New game")));
@@ -1202,13 +1259,14 @@ function renderLines() {
   const credit = h("p", { class: "dim small" }, "Comp data from ",
     h("a", { href: "#", onclick: (e) => { e.preventDefault(); invoke("open_opgg", { url: "https://tftflow.com/" }).catch(fail); } }, "tftflow.com"), ".");
   // Keep a focused search box focused while the page redraws.
-  const focused = document.activeElement && box.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.id !== "tft-list-q" && document.activeElement.id !== "tft-line-q"
+  const focused = document.activeElement && box.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && !["tft-list-q", "tft-line-q", "tft-units-q"].includes(document.activeElement.id)
     ? [...box.querySelectorAll("input")].indexOf(document.activeElement) : -1;
   let main;
   if (lines.view === "packages" || lines.view === "feeders") main = h("div", { class: "tft-full" }, entriesView(lines.view), credit);
   else if (lines.view === "tags") main = h("div", { class: "tft-full" }, tagsView(), credit);
   else if (lines.view === "history") main = h("div", { class: "tft-full wide" }, historyView());
   else if (lines.view === "explorer") main = h("div", { class: "tft-full wide" }, explorerView());
+  else if (lines.view === "units") main = h("div", { class: "tft-full wide" }, unitsView());
   else if (lines.detail !== null) main = h("div", { class: "tft-full wide" }, compDetail(lines.detail), credit);
   else main = h("div", { class: "tft-layout" }, havePanel(), h("div", {}, linesList(), credit));
   box.replaceChildren(head, main);

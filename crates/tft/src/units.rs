@@ -59,6 +59,74 @@ pub struct Profile {
     /// The words that decided it.
     #[serde(default)]
     pub why: Vec<String>,
+    /// Changed by the player.
+    #[serde(default)]
+    pub edited: bool,
+}
+
+/// The player's change to a unit's category: each field set replaces the
+/// automatic one. Changing a tank into a carry (or back) clears what only
+/// applies to the other.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UnitEdit {
+    #[serde(default)]
+    pub kind: Option<Kind>,
+    #[serde(default)]
+    pub sustain: Option<Sustain>,
+    #[serde(default)]
+    pub damage: Option<Damage>,
+    #[serde(default)]
+    pub targets: Option<Targets>,
+    #[serde(default)]
+    pub damage_type: Option<String>,
+}
+
+impl Profile {
+    /// This profile with the player's changes.
+    pub fn edited(&self, e: &UnitEdit) -> Profile {
+        let mut p = self.clone();
+        if let Some(k) = e.kind {
+            if k != p.kind {
+                p.kind = k;
+                p.sustain = None;
+                p.damage = None;
+                p.targets = None;
+            }
+        }
+        match p.kind {
+            Kind::Tank => {
+                p.sustain = e.sustain.or(p.sustain).or(Some(Sustain::Shielding));
+                p.damage = None;
+                p.targets = None;
+            }
+            Kind::Carry => {
+                p.sustain = None;
+                p.damage = e.damage.or(p.damage).or(Some(Damage::Consistent));
+                p.targets = e.targets.or(p.targets).or(Some(Targets::Single));
+            }
+        }
+        if let Some(t) = &e.damage_type {
+            p.damage_type = t.clone();
+        }
+        p.why = vec!["set by you".into()];
+        p.edited = true;
+        p
+    }
+}
+
+/// Every unit's category: read from its role and ability, then the player's
+/// changes (by unit API name) on top.
+pub fn apply_edits(data: &mut crate::model::Dataset, edits: &std::collections::BTreeMap<String, UnitEdit>) {
+    for u in data.units.values_mut() {
+        if u.role.is_empty() {
+            continue;
+        }
+        let auto = classify(&u.role, u.ability.as_ref().map_or("", |a| a.text.as_str()));
+        u.profile = Some(match edits.get(&u.api) {
+            Some(e) => auto.edited(e),
+            None => auto,
+        });
+    }
 }
 
 fn has_any<'a>(text: &str, words: &[&'a str]) -> Option<&'a str> {
@@ -124,7 +192,7 @@ pub fn classify(role: &str, ability: &str) -> Profile {
             // is a shield in effect.
             (None, None) => Some(Sustain::Shielding),
         };
-        return Profile { kind: Kind::Tank, sustain, damage: None, targets: None, damage_type, why };
+        return Profile { kind: Kind::Tank, sustain, damage: None, targets: None, damage_type, why, edited: false };
     }
 
     // Damage over time, burst, or consistent (attack-based).
@@ -162,12 +230,47 @@ pub fn classify(role: &str, ability: &str) -> Profile {
         }
         None => Targets::Single,
     };
-    Profile { kind: Kind::Carry, sustain: None, damage: Some(damage), targets: Some(targets), damage_type, why }
+    Profile { kind: Kind::Carry, sustain: None, damage: Some(damage), targets: Some(targets), damage_type, why, edited: false }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_override_and_reset() {
+        use crate::model::{Ability, Dataset, Unit};
+        let mut data = Dataset::default();
+        data.units.insert(
+            "Zac".into(),
+            Unit { api: "Zac".into(), name: "Zac".into(), cost: 4, role: "Magic Tank".into(), ability: Some(Ability { text: "Heal 600 Health.".into(), ..Default::default() }), ..Default::default() },
+        );
+        data.units.insert(
+            "Lux".into(),
+            Unit { api: "Lux".into(), name: "Lux".into(), cost: 2, role: "Magic Caster".into(), ability: Some(Ability { text: "Deal 300 damage to the target.".into(), ..Default::default() }), ..Default::default() },
+        );
+        let mut edits = std::collections::BTreeMap::new();
+        apply_edits(&mut data, &edits);
+        assert_eq!(data.units["Zac"].profile.as_ref().unwrap().sustain, Some(Sustain::Healing));
+        // Zac as a shielding tank; Lux as an area damage-over-time carry.
+        edits.insert("Zac".to_string(), UnitEdit { sustain: Some(Sustain::Shielding), ..Default::default() });
+        edits.insert("Lux".to_string(), UnitEdit { damage: Some(Damage::DamageOverTime), targets: Some(Targets::Area), ..Default::default() });
+        apply_edits(&mut data, &edits);
+        let zac = data.units["Zac"].profile.clone().unwrap();
+        assert_eq!((zac.sustain, zac.edited), (Some(Sustain::Shielding), true));
+        let lux = data.units["Lux"].profile.clone().unwrap();
+        assert_eq!((lux.damage, lux.targets), (Some(Damage::DamageOverTime), Some(Targets::Area)));
+        // A tank turned carry gets a carry's fields.
+        edits.insert("Zac".to_string(), UnitEdit { kind: Some(Kind::Carry), ..Default::default() });
+        apply_edits(&mut data, &edits);
+        let zac = data.units["Zac"].profile.clone().unwrap();
+        assert_eq!((zac.kind, zac.sustain, zac.damage), (Kind::Carry, None, Some(Damage::Consistent)));
+        // Removing the edit brings the reading back.
+        edits.clear();
+        apply_edits(&mut data, &edits);
+        let zac = data.units["Zac"].profile.clone().unwrap();
+        assert_eq!((zac.kind, zac.sustain, zac.edited), (Kind::Tank, Some(Sustain::Healing), false));
+    }
 
     #[test]
     fn roles_read_well() {
