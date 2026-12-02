@@ -673,3 +673,36 @@ details.more[open] summary::before { transform: rotate(90deg); }
 .gu .gi { display: flex; gap: 1px; }
 .gu .gi .tft-ico.xs { width: 12px; height: 12px; border-radius: 2px; }
 .tft-unit .unk { display: grid; place-items: center; width: 28px; height: 28px; font-size: 10px; }
+
+/* ---------- TFT explorer ---------- */
+.tft-collect .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tft-collect input[type=number] { width: 70px; }
+.tft-collect p { margin: 0; }
+.tft-progress { position: relative; height: 22px; background: var(--s2); border-radius: 7px; overflow: hidden; display: flex; align-items: center; }
+.tft-progress .bar { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(0,211,149,.25); transition: width .3s; }
+.tft-progress span { position: relative; padding-left: 10px; }
+.tft-exsearch { position: relative; }
+.tft-results.ex .opt { display: flex; align-items: center; }
+.tft-results.ex .opt > button:first-child { flex: 1; justify-content: flex-start; }
+.tft-results.ex .small { font-size: 11.5px; }
+.tft-conds { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tft-cond { display: inline-flex; align-items: center; gap: 4px; background: var(--s2); border-radius: 9px; padding: 2px 4px 2px 2px; box-shadow: inset 0 0 0 1px rgba(0,211,149,.45); }
+.tft-cond.ex { box-shadow: inset 0 0 0 1px rgba(255,91,110,.5); }
+.tft-cond > button:first-child { font-size: 10.5px; font-weight: 800; padding: 3px 6px; color: var(--up); }
+.tft-cond.ex > button:first-child { color: var(--down); }
+.tft-cond .lbl { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; }
+.tft-cond select { padding: 1px 4px; font-size: 11.5px; }
+.tft-cond .x { padding: 2px 6px; }
+.tft-exopts { display: flex; gap: 18px; align-items: center; color: var(--dim); font-size: 12.5px; }
+.tft-exopts select, .tft-exopts input { margin-left: 4px; }
+.tft-exopts input[type=number] { width: 64px; }
+.tft-table.ex tbody tr { cursor: pointer; }
+.tft-table.ex tbody tr:hover { background: var(--s2); }
+.tft-table .nm { display: inline-flex; align-items: center; gap: 6px; }
+.tft-table th.sortable { cursor: pointer; user-select: none; }
+.tft-table th.sortable.on { color: var(--text); }
+.freq { position: relative; display: inline-flex; align-items: center; width: 120px; height: 18px; background: var(--s2); border-radius: 5px; overflow: hidden; }
+.freq .bar { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(91,140,255,.35); }
+.freq .num { position: relative; padding-left: 6px; font-size: 12px; }
+.stars.s1 { color: #9aa0ab; } .stars.s2 { color: #c9d1dc; } .stars.s3 { color: var(--gold); } .stars.s4 { color: #7ff0ff; }
+.tft-table .stars { font-size: 10px; letter-spacing: -1px; }

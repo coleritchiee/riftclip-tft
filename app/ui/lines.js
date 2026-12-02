@@ -24,6 +24,10 @@ const lines = {
   draftQuery: "",
   tags: { comps: [], units: [], all_comp_units: false, saves: [] }, // tft_get_tags
   history: null,     // tft_history: { games, stats, recordings }
+  ex: Object.assign({ include: [], exclude: [], patch: null, min_count: 3, group: { kind: "units" }, sort: "count", desc: true, query: "" }, loadPref("tftExplorer", {})),
+  exAnswer: null,    // tft_explore
+  exProgress: null,  // last tft-collect event
+  exSource: loadPref("tftExSource", { source: "challenger", players: 50, games: 20 }),
   historyBusy: false,
 };
 if (!Array.isArray(lines.inv.conditions)) lines.inv.conditions = [];
@@ -909,6 +913,189 @@ function historyView() {
       })) : null);
 }
 
+// ---------------------------------------------------------------- explorer
+
+if (tauri.event) tauri.event.listen("tft-collect", (e) => {
+  lines.exProgress = e.payload;
+  if (e.payload.finished) {
+    if (e.payload.error) fail(e.payload.error);
+    else toast(`Added ${e.payload.new_matches} new match${e.payload.new_matches === 1 ? "" : "es"} to the Explorer.`);
+    runExplore();
+  } else if (lines.view === "explorer") renderLines();
+}).catch(() => {});
+
+function exQuery() {
+  const x = lines.ex;
+  return { include: x.include, exclude: x.exclude, patch: x.patch || null, min_count: Number(x.min_count) || 1, group: x.group };
+}
+
+async function runExplore() {
+  savePref("tftExplorer", { include: lines.ex.include, exclude: lines.ex.exclude, patch: lines.ex.patch, min_count: lines.ex.min_count, group: lines.ex.group, sort: lines.ex.sort, desc: lines.ex.desc });
+  try {
+    lines.exAnswer = await invoke("tft_explore", { query: exQuery() });
+  } catch (e) { fail(e); }
+  if (lines.view === "explorer") renderLines();
+}
+
+function condKey(c) { return JSON.stringify(c); }
+
+/** A condition's name and icon. */
+function condLabel(c) {
+  switch (c.kind) {
+    case "unit": return [unitIco(c.api, "sm"), (c.stars ? "★".repeat(c.stars) + " " : "") + unitName(c.api), c.item ? [" with ", itemIco(c.item, "sm")] : null];
+    case "item": return [itemIco(c.api, "sm"), itemName(c.api)];
+    case "trait": return [traitIco(c.api, "sm"), `${c.units ? c.units + " " : ""}${traitName(c.api)}`];
+    case "augment": return [augIco(c.api, "sm"), augName(c.api)];
+    case "level": return [`Level ${c.min}+`];
+  }
+  return [JSON.stringify(c)];
+}
+
+function addCond(c, exclude) {
+  const x = lines.ex, k = condKey(c);
+  x.include = x.include.filter((y) => condKey(y) !== k);
+  x.exclude = x.exclude.filter((y) => condKey(y) !== k);
+  (exclude ? x.exclude : x.include).push(c);
+  runExplore();
+}
+
+function removeCond(c) {
+  const k = condKey(c);
+  lines.ex.include = lines.ex.include.filter((y) => condKey(y) !== k);
+  lines.ex.exclude = lines.ex.exclude.filter((y) => condKey(y) !== k);
+  if (lines.ex.group.kind === "items_on" && !lines.ex.include.some((y) => y.kind === "unit" && y.api === lines.ex.group.unit)) lines.ex.group = { kind: "units" };
+  runExplore();
+}
+
+/** The condition a result row stands for. */
+function rowCond(key) {
+  const g = lines.ex.group;
+  const [api, n] = key.split("@");
+  switch (g.kind) {
+    case "units": return { kind: "unit", api, stars: 0, item: null };
+    case "unit_stars": return { kind: "unit", api, stars: Number(n) || 0, item: null };
+    case "items": return { kind: "item", api };
+    case "traits": return { kind: "trait", api, units: Number(n) || 0 };
+    case "augments": return { kind: "augment", api };
+    case "items_on": return { kind: "unit", api: g.unit, stars: 0, item: api };
+  }
+  return null;
+}
+
+function rowLabel(key) {
+  const g = lines.ex.group;
+  const [api, n] = key.split("@");
+  switch (g.kind) {
+    case "units": return [unitIco(api, "sm"), unitName(api)];
+    case "unit_stars": return [unitIco(api, "sm"), h("span", { class: "stars s" + n }, "★".repeat(Number(n) || 1)), unitName(api)];
+    case "items": case "items_on": return [itemIco(api, "sm"), itemName(api)];
+    case "traits": return [traitIco(api, "sm"), `${n} ${traitName(api)}`];
+    case "augments": return [augIco(api, "sm"), augName(api)];
+  }
+  return [key];
+}
+
+/** One search over units, items, traits and augments to add a filter. */
+function filterSearch() {
+  const results = h("div", { class: "tft-results ex" });
+  const d = lines.data;
+  const options = [
+    ...usedUnits().map((u) => ({ kind: "unit", api: u.api, name: u.name, label: "unit", c: { kind: "unit", api: u.api, stars: 0, item: null } })),
+    ...Object.values(d.items).filter((i) => !i.api.includes("_Component_")).map((i) => ({ name: i.name, label: "item", c: { kind: "item", api: i.api } })),
+    ...Object.values(d.traits).filter((t) => !(t.breakpoints.length === 1 && t.breakpoints[0] <= 1)).map((t) => ({ name: t.name, label: "trait", c: { kind: "trait", api: t.api, units: 0 } })),
+    ...Object.values(d.augments).map((a) => ({ name: a.name, label: "augment", c: { kind: "augment", api: a.api } })),
+  ];
+  const draw = () => {
+    const q = lines.ex.query.trim().toLowerCase();
+    const found = q ? options.filter((o) => o.name.toLowerCase().includes(q)).slice(0, 12) : [];
+    results.replaceChildren(...found.map((o) => h("div", { class: "opt" },
+      h("button", { class: "ghost", onclick: () => { lines.ex.query = ""; addCond(o.c, false); } }, condLabel(o.c), h("span", { class: "dim small" }, o.label)),
+      h("button", { class: "ghost danger small", title: "Exclude boards with it", onclick: () => { lines.ex.query = ""; addCond(o.c, true); } }, "exclude"))));
+  };
+  const input = h("input", { type: "text", placeholder: "Add a filter: unit, item, trait or augment…", value: lines.ex.query,
+    oninput: (e) => { lines.ex.query = e.target.value; draw(); },
+    onkeydown: (e) => { if (e.key === "Enter") { const b = results.querySelector("button"); if (b) b.click(); } } });
+  draw();
+  return h("div", { class: "tft-exsearch" }, h("div", { class: "tft-search big" }, icon("search"), input), results);
+}
+
+function condChip(c, excluded) {
+  const units = c.kind === "trait" ? (traitOf(c.api) || { breakpoints: [] }).breakpoints : [];
+  return h("span", { class: "tft-cond" + (excluded ? " ex" : "") },
+    h("button", { class: "ghost", title: excluded ? "Excluded: click to include instead" : "Included: click to exclude instead", onclick: () => addCond(c, !excluded) }, excluded ? "NOT" : "HAS"),
+    h("span", { class: "lbl" }, condLabel(c)),
+    c.kind === "unit" ? h("select", { title: "Stars", onchange: (e) => { const n = { ...c, stars: Number(e.target.value) }; removeCond(c); addCond(n, excluded); } },
+      [0, 1, 2, 3].map((n) => h("option", { value: n, selected: (c.stars || 0) === n }, n ? "★".repeat(n) + "+" : "any ★"))) : null,
+    c.kind === "trait" && units.length ? h("select", { title: "Units in the trait", onchange: (e) => { const n = { ...c, units: Number(e.target.value) }; removeCond(c); addCond(n, excluded); } },
+      [0, ...units].map((n) => h("option", { value: n, selected: (c.units || 0) === n }, n ? `${n}+` : "active"))) : null,
+    h("button", { class: "ghost x", title: "Remove", onclick: () => removeCond(c) }, "×"));
+}
+
+function collectCard(a) {
+  const src = lines.exSource;
+  const p = lines.exProgress;
+  const busy = a && a.collecting || (p && !p.finished);
+  const save = () => savePref("tftExSource", src);
+  return h("div", { class: "card tft-sec tft-collect" },
+    h("h3", {}, "Boards", h("span", { class: "r dim" }, a ? `${a.pool} boards in ${lines.ex.patch ? "patch " + lines.ex.patch : "all patches"} · ${a.matches} matches` : "")),
+    h("div", { class: "row" },
+      h("span", { class: "dim" }, "Collect from"),
+      h("select", { disabled: busy, onchange: (e) => { src.source = e.target.value; save(); renderLines(); } },
+        [["challenger", "Challenger ladder"], ["grandmaster", "Grandmaster ladder"], ["master", "Master ladder"], ["mine", "My games"]].map(([v, l]) => h("option", { value: v, selected: src.source === v }, l))),
+      src.source !== "mine" ? [h("span", { class: "dim" }, "top"), h("input", { type: "number", min: 1, max: 300, value: src.players, disabled: busy, onchange: (e) => { src.players = Number(e.target.value); save(); } }), h("span", { class: "dim" }, "players,")] : null,
+      h("input", { type: "number", min: 1, max: 100, value: src.games, disabled: busy, onchange: (e) => { src.games = Number(e.target.value); save(); } }), h("span", { class: "dim" }, "recent matches each"),
+      busy ? h("button", { onclick: () => invoke("tft_collect_stop").catch(fail) }, "Stop")
+        : h("button", { class: "primary", onclick: () => { lines.exProgress = { stage: "Starting", done: 0, total: 0, finished: false }; renderLines(); invoke("tft_collect", src).catch((e) => { lines.exProgress = null; fail(e); renderLines(); }); } }, "Collect"),
+      h("button", { class: "ghost danger", disabled: busy || !a || !a.matches, onclick: async () => { if (await confirmBox("Empty the Explorer?", "Every collected board is removed.", "Empty")) invoke("tft_pool_clear").then(runExplore).catch(fail); } }, "Empty")),
+    busy && p ? h("div", { class: "tft-progress" }, h("div", { class: "bar", style: `width:${p.total ? Math.round((p.done / p.total) * 100) : 5}%` }),
+      h("span", { class: "dim small" }, `${p.stage}${p.total ? ` ${p.done}/${p.total}` : "…"}${p.new_matches ? ` · ${p.new_matches} new` : ""}`)) : null,
+    h("p", { class: "dim small" }, "Every player of each match is kept. Downloads go at the pace your API key allows (a development key: about 100 requests every 2 minutes), so a big ladder takes a while; matches already collected are skipped."));
+}
+
+function explorerView() {
+  const a = lines.exAnswer;
+  if (!a) { runExplore(); return h("p", { class: "dim" }, "Loading…"); }
+  const x = lines.ex;
+  const unitsIncluded = x.include.filter((c) => c.kind === "unit");
+  const groups = [["units", "Units"], ["unit_stars", "Unit stars"], ["items", "Items"], ["traits", "Traits"], ["augments", "Augments"]];
+  const sortKey = { name: (r) => r.key, count: (r) => r.count, frequency: (r) => r.frequency, avg: (r) => r.avg, delta: (r) => r.delta, top4: (r) => r.top4, win: (r) => r.win }[x.sort] || ((r) => r.count);
+  const rows = [...a.rows].sort((p, q) => { const va = sortKey(p), vb = sortKey(q); const c = typeof va === "string" ? va.localeCompare(vb) : va - vb; return x.desc ? -c : c; });
+  const th = (key, label) => h("th", { class: "sortable" + (x.sort === key ? " on" : ""), onclick: () => { if (x.sort === key) x.desc = !x.desc; else { x.sort = key; x.desc = key !== "avg" && key !== "delta" && key !== "name"; } savePref("tftExplorer", { ...x }); renderLines(); } },
+    label, x.sort === key ? (x.desc ? " ↓" : " ↑") : "");
+  const tile = (label, value, cls) => h("div", { class: "tft-tile-stat" }, h("span", { class: "v num " + (cls || "") }, value), h("span", { class: "dim" }, label));
+  const b = a.baseline;
+  return h("div", { class: "tft-entries" },
+    h("p", { class: "dim" }, "Filter the collected boards by what they have (or do not), then break them down. ",
+      h("b", {}, "Delta"), " is each row's average place minus the filtered boards' average: negative means boards with it placed better. Click a row to filter by it, right-click to exclude it."),
+    collectCard(a),
+    h("div", { class: "card tft-sec" },
+      filterSearch(),
+      x.include.length || x.exclude.length ? h("div", { class: "tft-conds" }, x.include.map((c) => condChip(c, false)), x.exclude.map((c) => condChip(c, true)),
+        h("button", { class: "ghost", onclick: () => { x.include = []; x.exclude = []; x.group = { kind: "units" }; runExplore(); } }, "Clear filters")) : null,
+      h("div", { class: "tft-exopts" },
+        h("label", {}, "Patch ", h("select", { onchange: (e) => { x.patch = e.target.value || null; runExplore(); } },
+          h("option", { value: "" }, "All"), a.patches.map((p) => h("option", { value: p, selected: x.patch === p }, p)))),
+        h("label", {}, "Level ", h("select", { onchange: (e) => { x.include = x.include.filter((c) => c.kind !== "level"); if (e.target.value) x.include.push({ kind: "level", min: Number(e.target.value) }); runExplore(); } },
+          h("option", { value: "" }, "Any"), [6, 7, 8, 9, 10].map((n) => h("option", { value: n, selected: x.include.some((c) => c.kind === "level" && c.min === n) }, `${n}+`)))),
+        h("label", {}, "Minimum boards ", h("input", { type: "number", min: 1, value: x.min_count, onchange: (e) => { x.min_count = Number(e.target.value) || 1; runExplore(); } })))),
+    h("div", { class: "tft-stats" }, tile("boards", b.count), tile("average place", b.count ? b.avg.toFixed(2) : "–"), tile("top 4", b.count ? pct(b.top4) : "–"), tile("win", b.count ? pct(b.win) : "–")),
+    h("div", { class: "card tft-sec" },
+      h("div", { class: "seg" }, groups.map(([k, l]) => h("button", { class: x.group.kind === k ? "active" : "", onclick: () => { x.group = { kind: k }; runExplore(); } }, l)),
+        unitsIncluded.map((c) => h("button", { class: x.group.kind === "items_on" && x.group.unit === c.api ? "active" : "", onclick: () => { x.group = { kind: "items_on", unit: c.api }; runExplore(); } }, `Items on ${unitName(c.api)}`))),
+      !a.pool ? h("p", { class: "dim" }, "No boards yet: collect some above (needs your Riot API key in Settings).")
+        : !rows.length ? h("p", { class: "dim" }, "Nothing matches. Remove a filter or lower the minimum boards.")
+          : h("table", { class: "tft-table ex" },
+            h("thead", {}, h("tr", {}, th("name", "Name"), th("count", "Boards"), th("frequency", "Frequency"), th("avg", "Avg place"), th("delta", "Delta"), th("top4", "Top 4"), th("win", "Win"))),
+            h("tbody", {}, rows.slice(0, 300).map((r) => h("tr", { onclick: () => { const c = rowCond(r.key); if (c) addCond(c, false); }, oncontextmenu: (e) => { e.preventDefault(); const c = rowCond(r.key); if (c) addCond(c, true); } },
+              h("td", {}, h("span", { class: "nm" }, rowLabel(r.key))),
+              h("td", { class: "num" }, r.count),
+              h("td", {}, h("span", { class: "freq" }, h("span", { class: "bar", style: `width:${Math.round(r.frequency * 100)}%` }), h("span", { class: "num" }, pct(r.frequency)))),
+              h("td", { class: "num" }, r.avg.toFixed(2)),
+              h("td", { class: "num " + (r.delta < -0.05 ? "up" : r.delta > 0.05 ? "down" : "dim") }, (r.delta > 0 ? "+" : "") + r.delta.toFixed(2)),
+              h("td", { class: "num" }, pct(r.top4)),
+              h("td", { class: "num" }, pct(r.win))))))));
+}
+
 // ---------------------------------------------------------------- page
 
 function renderLines() {
@@ -916,7 +1103,7 @@ function renderLines() {
   if (!box) return;
   const d = lines.data;
   const updated = d ? new Date(d.fetched_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"]].map(([v, label]) =>
+  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"], ["explorer", "Explorer"]].map(([v, label]) =>
     h("button", { class: lines.view === v ? "active" : "", onclick: () => setLinesView(v) }, label,
       d && lines.analysis && (v === "packages" || v === "feeders") ? h("span", { class: "dim" }, ` ${lines.analysis[v].length}`) : null,
       v === "tags" && d ? h("span", { class: "dim" }, ` ${Object.keys(taggedUnits()).length}`) : null)));
@@ -941,6 +1128,7 @@ function renderLines() {
   if (lines.view === "packages" || lines.view === "feeders") main = h("div", { class: "tft-full" }, entriesView(lines.view), credit);
   else if (lines.view === "tags") main = h("div", { class: "tft-full" }, tagsView(), credit);
   else if (lines.view === "history") main = h("div", { class: "tft-full wide" }, historyView());
+  else if (lines.view === "explorer") main = h("div", { class: "tft-full wide" }, explorerView());
   else if (lines.detail !== null) main = h("div", { class: "tft-full wide" }, compDetail(lines.detail), credit);
   else main = h("div", { class: "tft-layout" }, havePanel(), h("div", {}, linesList(), credit));
   box.replaceChildren(head, main);

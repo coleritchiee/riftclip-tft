@@ -5,6 +5,7 @@
 //! Everything outside the `client` feature is pure and platform-neutral so it
 //! can be unit tested anywhere.
 
+pub mod explorer;
 pub mod history;
 pub mod model;
 pub mod packages;

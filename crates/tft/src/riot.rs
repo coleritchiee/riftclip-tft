@@ -69,6 +69,38 @@ impl RiotApi {
         v.get("puuid").and_then(Value::as_str).map(String::from).ok_or_else(|| "Riot API: no puuid in the answer".into())
     }
 
+    /// The players of a ranked TFT ladder ("challenger", "grandmaster" or
+    /// "master") on a server, by their puuids, highest LP first.
+    pub fn ladder(&self, tier: &str, platform: &str) -> Result<Vec<String>, String> {
+        let tier = match tier {
+            "challenger" | "grandmaster" | "master" => tier,
+            _ => return Err(format!("unknown ladder {tier}")),
+        };
+        let host = platform.trim().to_ascii_lowercase();
+        if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("choose your server in Settings".into());
+        }
+        let v = self.get(&format!("https://{host}.api.riotgames.com/tft/league/v1/{tier}?queue=RANKED_TFT"))?;
+        let mut entries: Vec<(i64, String)> = v
+            .get("entries")
+            .and_then(Value::as_array)
+            .map(|e| e.iter().filter_map(|x| Some((x.get("leaguePoints").and_then(Value::as_i64).unwrap_or(0), x.get("puuid")?.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
+        entries.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(entries.into_iter().map(|e| e.1).collect())
+    }
+
+    /// A player's most recent match ids.
+    pub fn match_ids(&self, puuid: &str, platform: &str, count: u32) -> Result<Vec<String>, String> {
+        let ids = self.get(&format!("https://{}.api.riotgames.com/tft/match/v1/matches/by-puuid/{puuid}/ids?start=0&count={}", regional_host(platform), count.clamp(1, 100)))?;
+        Ok(ids.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default())
+    }
+
+    /// One match's data, as Riot gives it.
+    pub fn match_data(&self, id: &str, platform: &str) -> Result<Value, String> {
+        self.get(&format!("https://{}.api.riotgames.com/tft/match/v1/matches/{id}", regional_host(platform)))
+    }
+
     /// The player's most recent TFT games (up to `count`), skipping match ids
     /// in `known` so they are not downloaded again.
     pub fn games(&self, puuid: &str, platform: &str, count: u32, known: &[String]) -> Result<Vec<TftGame>, String> {

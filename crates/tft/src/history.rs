@@ -39,6 +39,9 @@ pub struct TftGame {
     pub length: f64,
     pub queue_id: i64,
     pub set: i64,
+    /// Game patch, e.g. "16.3", from the match's game version.
+    #[serde(default)]
+    pub patch: String,
     pub placement: u32,
     pub level: u32,
     pub last_round: u32,
@@ -112,6 +115,7 @@ fn parse_game(e: &Value, puuid: &str) -> Option<TftGame> {
         length: info.get("game_length").and_then(Value::as_f64).unwrap_or(0.0),
         queue_id: int(info, "queue_id"),
         set: int(info, "tft_set_number"),
+        patch: patch_of(&string(info, "game_version")),
         placement: int(me, "placement") as u32,
         level: int(me, "level") as u32,
         last_round: int(me, "last_round") as u32,
@@ -122,6 +126,33 @@ fn parse_game(e: &Value, puuid: &str) -> Option<TftGame> {
         traits,
         units,
     })
+}
+
+/// "16.3" from a game version such as "Version 16.3.712.1234 (Mar 01 2026/12:00:00) [PUBLIC] <Releases/16.3>".
+pub fn patch_of(version: &str) -> String {
+    let v = version.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let mut parts = v.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty());
+    match (parts.next(), parts.next()) {
+        (Some(a), Some(b)) => format!("{a}.{b}"),
+        _ => String::new(),
+    }
+}
+
+/// Every player's board in match data (one game per participant), for the
+/// Explorer.
+pub fn parse_all(v: &Value) -> Vec<TftGame> {
+    let entries: Vec<&Value> = if let Some(g) = v.get("games").and_then(Value::as_array) { g.iter().collect() } else if let Some(a) = v.as_array() { a.iter().collect() } else { vec![v] };
+    let mut out = Vec::new();
+    for e in entries {
+        let info = e.get("json").or_else(|| e.get("info")).unwrap_or(e);
+        let Some(ps) = info.get("participants").and_then(Value::as_array) else { continue };
+        for p in ps {
+            if let Some(puuid) = p.get("puuid").and_then(Value::as_str) {
+                out.extend(parse_game(e, puuid));
+            }
+        }
+    }
+    out
 }
 
 /// Lower case letters only, without set prefixes and numbers: `TFT19_Vayne`,
@@ -307,6 +338,17 @@ mod tests {
         // Riot's API shape works too.
         let api = serde_json::json!({"metadata": {"match_id": "EUW1_9"}, "info": {"game_datetime": 5, "participants": [{"puuid": "me", "placement": 1}]}});
         assert_eq!(parse_history(&api, "me")[0].id, "EUW1_9");
+    }
+
+    #[test]
+    fn every_player_and_the_patch() {
+        let mut m = sample()["games"][0].clone();
+        m["json"]["game_version"] = "Version 16.3.712.1234 (Mar 01 2026/12:00:00) [PUBLIC] <Releases/16.3>".into();
+        let all = parse_all(&m);
+        assert_eq!(all.len(), 2);
+        assert_eq!((all[0].placement, all[1].placement), (1, 3));
+        assert_eq!(all[1].patch, "16.3");
+        assert_eq!(patch_of(""), "");
     }
 
     #[test]

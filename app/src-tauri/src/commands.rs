@@ -919,3 +919,140 @@ pub fn tft_history_sync(state: State<AppState>) -> Result<TftHistory, String> {
     sync_tft_history(&state)?;
     Ok(tft_history_view(&state))
 }
+
+// ---------------------------------------------------------------- TFT explorer
+
+fn tft_pool_file(state: &AppState) -> std::path::PathBuf {
+    tft_dir(state).join("explorer.json")
+}
+
+/// The Explorer's boards, loaded once (names resolved to tftflow's).
+fn with_pool<T>(state: &AppState, f: impl FnOnce(&mut Vec<tft::history::TftGame>) -> T) -> T {
+    let mut guard = state.tft_pool.lock().unwrap();
+    if guard.is_none() {
+        let mut pool: Vec<tft::history::TftGame> = std::fs::read_to_string(tft_pool_file(state)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        if let Some(data) = state.tft.lock().unwrap().as_ref() {
+            pool.iter_mut().for_each(|g| tft::history::resolve(g, data));
+        }
+        *guard = Some(pool);
+    }
+    f(guard.as_mut().unwrap())
+}
+
+fn save_pool(state: &AppState) -> Result<(), String> {
+    let text = with_pool(state, |p| serde_json::to_string(p)).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(tft_dir(state)).map_err(|e| e.to_string())?;
+    let file = tft_pool_file(state);
+    let tmp = file.with_extension("part");
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+pub struct ExploreAnswer {
+    #[serde(flatten)]
+    answer: tft::explorer::Answer,
+    /// Matches in the pool.
+    matches: usize,
+    collecting: bool,
+}
+
+/// Filter the Explorer's boards and break them down.
+#[tauri::command(async)]
+pub fn tft_explore(state: State<AppState>, query: tft::explorer::Query) -> ExploreAnswer {
+    let (answer, matches) = with_pool(&state, |p| (tft::explorer::explore(p, &query), p.iter().map(|g| g.id.as_str()).collect::<std::collections::BTreeSet<_>>().len()));
+    ExploreAnswer { answer, matches, collecting: state.tft_collecting.load(std::sync::atomic::Ordering::SeqCst) }
+}
+
+#[derive(Clone, Serialize)]
+struct CollectProgress {
+    stage: String,
+    done: usize,
+    total: usize,
+    new_matches: usize,
+    finished: bool,
+    error: Option<String>,
+}
+
+/// Collect boards for the Explorer from Riot's API in the background: the
+/// player's own recent matches (`source` "mine") or those of the top
+/// `players` of a ladder ("challenger", "grandmaster", "master"), `games`
+/// matches each. Every player of each match is kept. Progress is sent as
+/// `tft-collect`; matches already in the pool are not downloaded again.
+#[tauri::command]
+pub fn tft_collect(app: AppHandle, state: State<AppState>, source: String, players: u32, games: u32) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    let settings = crate::current_settings(&state);
+    let api = tft::riot::RiotApi::new(&settings.riot_api_key).map_err(|_| "Set your Riot API key in Settings > Teamfight Tactics first.".to_string())?;
+    if state.tft_collecting.swap(true, Ordering::SeqCst) {
+        return Err("Already collecting.".into());
+    }
+    state.tft_collect_stop.store(false, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let platform = settings.riot_platform.clone();
+        let send = |p: CollectProgress| {
+            let _ = app.emit("tft-collect", p);
+        };
+        let progress = |stage: &str, done: usize, total: usize, new_matches: usize| CollectProgress { stage: stage.into(), done, total, new_matches, finished: false, error: None };
+        let result = (|| -> Result<usize, String> {
+            send(progress("Finding players", 0, 0, 0));
+            let puuids: Vec<String> = if source == "mine" {
+                vec![api.puuid_for(&settings.riot_id, &platform)?]
+            } else {
+                api.ladder(&source, &platform)?.into_iter().take(players.clamp(1, 300) as usize).collect()
+            };
+            let mut ids: Vec<String> = Vec::new();
+            for (i, p) in puuids.iter().enumerate() {
+                if state.tft_collect_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                send(progress("Listing matches", i, puuids.len(), 0));
+                for id in api.match_ids(p, &platform, games.clamp(1, 100))? {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            let known: std::collections::BTreeSet<String> = with_pool(&state, |p| p.iter().map(|g| g.id.clone()).collect());
+            ids.retain(|id| !known.contains(id));
+            let data = state.tft.lock().unwrap().clone().unwrap_or_default();
+            let mut added = 0;
+            for (i, id) in ids.iter().enumerate() {
+                if state.tft_collect_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                send(progress("Downloading matches", i, ids.len(), added));
+                let mut boards = tft::history::parse_all(&api.match_data(id, &platform)?);
+                boards.iter_mut().for_each(|g| tft::history::resolve(g, &data));
+                added += with_pool(&state, |p| tft::explorer::add_matches(p, boards));
+                if added % 20 == 0 {
+                    let _ = save_pool(&state);
+                }
+            }
+            save_pool(&state)?;
+            Ok(added)
+        })();
+        state.tft_collecting.store(false, Ordering::SeqCst);
+        let (new_matches, error) = match result {
+            Ok(n) => (n, None),
+            Err(e) => {
+                let _ = save_pool(&state);
+                (0, Some(e))
+            }
+        };
+        send(CollectProgress { stage: "Done".into(), done: 0, total: 0, new_matches, finished: true, error });
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn tft_collect_stop(state: State<AppState>) {
+    state.tft_collect_stop.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Empty the Explorer's pool.
+#[tauri::command]
+pub fn tft_pool_clear(state: State<AppState>) -> Result<(), String> {
+    with_pool(&state, |p| p.clear());
+    save_pool(&state)
+}

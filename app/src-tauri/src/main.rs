@@ -57,6 +57,11 @@ pub struct AppState {
     pub update: Mutex<Option<Result<update::UpdateInfo, String>>>,
     /// tftflow's comps for the Lines page, once loaded.
     pub tft: Mutex<Option<tft::Dataset>>,
+    /// The Explorer's pool of boards, once loaded.
+    pub tft_pool: Mutex<Option<Vec<tft::history::TftGame>>>,
+    /// The Explorer's collector is running; set `tft_collect_stop` to stop it.
+    pub tft_collecting: std::sync::atomic::AtomicBool,
+    pub tft_collect_stop: std::sync::atomic::AtomicBool,
     /// Icons for the Lines page are being downloaded.
     pub tft_images: std::sync::atomic::AtomicBool,
     commands: Mutex<Sender<Command>>,
@@ -481,6 +486,9 @@ fn main() {
         update: Mutex::new(None),
         tft: Mutex::new(None),
         tft_images: std::sync::atomic::AtomicBool::new(false),
+        tft_pool: Mutex::new(None),
+        tft_collecting: std::sync::atomic::AtomicBool::new(false),
+        tft_collect_stop: std::sync::atomic::AtomicBool::new(false),
         commands: Mutex::new(tx),
         hotkeys: Mutex::new(Vec::new()),
     };
@@ -544,6 +552,10 @@ fn main() {
             commands::tft_history,
             commands::tft_history_sync,
             commands::tft_lookup,
+            commands::tft_explore,
+            commands::tft_collect,
+            commands::tft_collect_stop,
+            commands::tft_pool_clear,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
