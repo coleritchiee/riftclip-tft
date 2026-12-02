@@ -1134,7 +1134,10 @@ function unitCard(api) {
         profileChips(u.profile))),
     u.power ? h("div", { class: "pw" },
       u.power.tier ? h("span", { class: "tft-tier t-" + u.power.tier.toLowerCase() + " sm" }, u.power.tier) : null,
-      u.power.per90 ? h("span", { class: "small" }, h("b", { class: "num" }, Math.round(u.power.per90)), h("span", { class: "dim" }, ` ${u.profile && u.profile.kind === "tank" ? "shield/heal" : "damage"} per 90 mana (2★)`)) : h("span", { class: "dim small" }, "not measured per mana"),
+      u.power.per90 ? h("span", { class: "small" }, h("b", { class: "num" }, Math.round(u.power.per90)),
+        h("span", { class: "dim" }, u.power.basis === "attacks"
+          ? ` ${u.profile && u.profile.kind === "tank" ? "healing / damage prevented" : "damage"} over ${u.power.window.toFixed(1)} s of attacks (no mana cast: the time a typical ${u.cost}-cost takes to reach 90 mana, 2★)`
+          : ` ${u.profile && u.profile.kind === "tank" ? "shield/heal" : "damage"} per 90 mana (2★)`)) : h("span", { class: "dim small" }, "not measured"),
       u.power.utility.map((k) => h("span", { class: "util" }, UTIL_NAMES[k] || k))) : null,
     u.traits.length ? h("div", { class: "tft-traits" }, u.traits.map((t) => h("span", { class: "tft-trait" }, traitIco(t, "sm"), traitName(t)))) : null,
     h("div", { class: "stats" },
@@ -1253,11 +1256,12 @@ function tierListsView() {
       return h("div", { class: "kindblock" }, h("div", { class: "kind" }, kind === "carry" ? "Carries" : "Tanks"),
         rows.map(([t, us]) => h("div", { class: "trow" }, h("span", { class: "tft-tier t-" + t.toLowerCase() }, t),
           h("div", { class: "us" }, us.map((u) => h("span", { class: "tu" }, unitIco(u.api), h("span", { class: "nm" }, u.name), h("span", { class: "v num" }, Math.round(u.power.per90)),
+            u.power.basis === "attacks" ? h("span", { class: "basis", title: `No mana cast: its attacks and on-attack effects over ${u.power.window.toFixed(1)} s, the time a typical ${u.cost}-cost takes to reach 90 mana` }, "attacks") : null,
             u.power.utility.length ? h("span", { class: "uu" }, u.power.utility.map((k) => UTIL_NAMES[k] || k).join(", ")) : null))))),
         none.length ? h("div", { class: "trow none" }, h("span", { class: "dim small" }, "Not measured"), h("div", { class: "us" }, none.map((u) => unitIco(u.api, "sm")))) : null);
     }));
   return h("div", {},
-    h("p", { class: "dim" }, "What one cast does at 2 stars for 90 mana (damage for carries, shields and heals for tanks), against the other units of the same cost and kind, with a little for utility. Change a tier in the Units list. Manaless and ammo units are not measured per mana."),
+    h("p", { class: "dim" }, "What one cast does at 2 stars for 90 mana (damage for carries, shields and heals for tanks), against the other units of the same cost and kind, with a little for utility. Units without a mana cast (ammo, manaless, passive damage) are marked attacks: their attack damage, attack speed and on-attack effects over the time a typical unit of their cost takes to reach 90 mana. Change a tier in the Units list."),
     h("div", { class: "tierlists" }, [1, 2, 3].map(col)));
 }
 

@@ -537,6 +537,75 @@ pub struct Power {
     /// Set by the player.
     #[serde(default)]
     pub edited: bool,
+    /// How it was measured: "cast" (one cast scaled to 90 mana) or
+    /// "attacks" (no mana cast: its attacks and on-attack effects over the
+    /// time a typical unit of its cost takes to reach 90 mana).
+    #[serde(default)]
+    pub basis: String,
+    /// For "attacks": that time, in seconds.
+    #[serde(default)]
+    pub window: f64,
+}
+
+/// Mana a unit gains per attack.
+pub const MANA_PER_ATTACK: f64 = 10.0;
+/// Enemies assumed to be attacking a tank, to count the hits it blocks.
+const ATTACKERS_ON_TANK: f64 = 2.0;
+
+fn first_value(s: &str) -> Option<f64> {
+    value_lists(s).first().map(|l| l.2[1])
+}
+
+/// What a unit without a mana cast does over `window` seconds at 2 stars:
+/// its attacks (attack speed x attack damage) and its on-attack and
+/// per-second effects (passives included), and for tanks the healing and
+/// the damage it prevents. `ref_as` is the attack speed of the typical
+/// enemy hitting it.
+pub fn attack_value(ability: &str, ad: f64, attack_speed: f64, window: f64, ref_as: f64) -> CastValue {
+    let attacks = attack_speed.max(0.1) * window;
+    let mut v = CastValue { damage: ad * attacks, tank: 0.0 };
+    for line in own_lines(ability) {
+        for sentence in line.split(". ") {
+            let low = sentence.to_lowercase();
+            let Some(val) = first_value(&low) else { continue };
+            let every = number_before(&low, &[" attacks", "rd attack", "th attack", "nd attack"]).filter(|_| low.contains("every"));
+            if let Some(n) = every.filter(|n| *n >= 1.0) {
+                // "Every 3rd attack … a rock that deals", "Every 3 attacks, fire 3 missiles that deal"
+                let procs = attacks / n;
+                // "…, fire 3 missiles that deal": a count before a plural word.
+                let effect = &low[low.find(',').map_or(0, |c| c + 1)..];
+                let words: Vec<&str> = effect.split_whitespace().collect();
+                let count = words
+                    .windows(2)
+                    .find(|w| w[0].chars().all(|c| c.is_ascii_digit()) && w[1].ends_with('s') && !["seconds", "attacks"].contains(&w[1]))
+                    .and_then(|w| w[0].parse::<f64>().ok())
+                    .unwrap_or(1.0);
+                if low.contains("damage") {
+                    v.damage += procs * val * count;
+                    if low.contains("replaced") {
+                        v.damage -= procs * ad;
+                    }
+                } else if low.contains("heal") || low.contains("shield") {
+                    v.tank += procs * val;
+                }
+            } else if low.contains("on attack") || low.contains("attacks deal") || low.contains("attacks also") {
+                if low.contains("heal") {
+                    v.tank += attacks * val;
+                } else if low.contains("damage") {
+                    v.damage += attacks * val;
+                }
+            } else if low.contains("every second") || low.contains("each second") || low.contains("per second") {
+                if low.contains("heal") {
+                    v.tank += window * val;
+                } else if low.contains("damage") {
+                    v.damage += window * val;
+                }
+            } else if low.contains("reduce all incoming damage") || low.contains("reduce incoming damage") {
+                v.tank += val * ATTACKERS_ON_TANK * ref_as * window;
+            }
+        }
+    }
+    v
 }
 
 fn tier_of(score: f64) -> &'static str {
@@ -557,6 +626,14 @@ pub const TIER_COSTS: [u8; 3] = [1, 2, 3];
 /// (tank or carry), with a little for each utility. The player's tier and utility
 /// changes (in `edits`) replace the reading.
 pub fn rank_units(data: &mut crate::model::Dataset, edits: &std::collections::BTreeMap<String, UnitEdit>) {
+    // The attack speed of a typical unit of each cost: units without a mana
+    // cast are measured over the time it takes such a unit to reach 90 mana.
+    let mut by_cost: std::collections::BTreeMap<u8, Vec<f64>> = std::collections::BTreeMap::new();
+    for u in data.units.values().filter(|u| u.cost > 0 && u.stats.attack_speed > 0.0) {
+        by_cost.entry(u.cost).or_default().push(u.stats.attack_speed);
+    }
+    let all: Vec<f64> = by_cost.values().flatten().copied().collect();
+    let avg = |v: &[f64]| if v.is_empty() { 0.75 } else { v.iter().sum::<f64>() / v.len() as f64 };
     let mut measured: Vec<(String, u8, Kind, f64, usize)> = Vec::new();
     for u in data.units.values_mut() {
         let text = u.ability.as_ref().map_or("", |a| a.text.as_str());
@@ -565,12 +642,20 @@ pub fn rank_units(data: &mut crate::model::Dataset, edits: &std::collections::BT
         let mana = u.stats.mana;
         let special = mana < 10.0 || u.role.contains("(ammo)") || u.role.contains("(time)") || u.role.contains("manaless");
         let raw = if kind == Kind::Tank { cast.tank } else { cast.damage };
-        let per90 = if special { 0.0 } else { raw * 90.0 / mana };
         let util = utility(text);
-        if !special && per90 > 0.0 && TIER_COSTS.contains(&u.cost) {
+        let (cast, per90, basis, window) = if !special && raw > 0.0 {
+            (cast, raw * 90.0 / mana, "cast", 0.0)
+        } else {
+            let ref_as = avg(by_cost.get(&u.cost).map(Vec::as_slice).unwrap_or(&all));
+            let window = 90.0 / MANA_PER_ATTACK / ref_as;
+            let v = attack_value(text, u.stats.damage, u.stats.attack_speed, window, ref_as);
+            let value = if kind == Kind::Tank { v.tank } else { v.damage };
+            (v, value, "attacks", window)
+        };
+        if per90 > 0.0 && TIER_COSTS.contains(&u.cost) {
             measured.push((u.api.clone(), u.cost, kind, per90, util.len()));
         }
-        u.power = Some(Power { cast, per90, tier: String::new(), utility: util, edited: false });
+        u.power = Some(Power { cast, per90, tier: String::new(), utility: util, edited: false, basis: basis.into(), window });
     }
     for (api, cost, kind, value, utils) in &measured {
         let peers: Vec<f64> = measured.iter().filter(|m| m.1 == *cost && m.2 == *kind).map(|m| m.3).collect();
@@ -638,6 +723,26 @@ mod power_tests {
     }
 
     #[test]
+    fn units_without_a_cast_are_measured_over_attacks() {
+        // 9 attacks' time for a typical unit attacking 0.75 times a second: 12 s.
+        let w = 90.0 / MANA_PER_ATTACK / 0.75;
+        // Gnar: 40 AD at 0.7 AS (8.4 attacks); every 3rd is a 180 rock instead.
+        let gnar = attack_value("Passive: Every 3rd attack is replaced with a rock that deals 120/180/270/460 (AD) physical damage and grants Gnar 9% (AP) Attack Speed.", 40.0, 0.7, w, 0.75);
+        let attacks = 0.7 * w;
+        assert!((gnar.damage - (40.0 * attacks + attacks / 3.0 * (180.0 - 40.0))).abs() < 1e-6, "{}", gnar.damage);
+        // Kai'Sa: every 3 attacks, 3 missiles of 59.
+        let kaisa = attack_value("Passive: Every 3 attacks, fire 3 missiles that deal 39/59/95 (ADAP) physical damage.\nActive: Gain 15% Attack Speed for the rest of combat.", 30.0, 0.75, w, 0.75);
+        assert!((kaisa.damage - (30.0 * 9.0 + 3.0 * 3.0 * 59.0)).abs() < 1e-6, "{}", kaisa.damage);
+        // Olaf: heals 27.5 on every attack.
+        let olaf = attack_value("Passive: On attack, heal 18.5/27.5/46/64.5 (HPAP).\nOn death, instead heal to full.", 60.0, 0.75, w, 0.75);
+        assert!((olaf.tank - 27.5 * 9.0).abs() < 1e-6, "{}", olaf.tank);
+        // Kennen: 16 less damage from each hit (2 attackers), and a zap every second.
+        let kennen = attack_value("Passive: Reduce all incoming damage by 13/16/21/24 (AP). Every second, zap adjacent enemies, dealing 12/18/30/50 (AP) magic damage.", 45.0, 0.7, w, 0.75);
+        assert!((kennen.tank - 16.0 * 2.0 * 0.75 * w).abs() < 1e-6, "{}", kennen.tank);
+        assert!((kennen.damage - (45.0 * 0.7 * w + 18.0 * w)).abs() < 1e-6);
+    }
+
+    #[test]
     fn tiers_within_cost_and_kind() {
         use crate::model::{Ability, Dataset, Unit, UnitStats};
         let unit = |api: &str, cost: u8, role: &str, mana: f64, text: &str| {
@@ -662,7 +767,8 @@ mod power_tests {
         assert_eq!((tier("Big"), tier("Mid"), tier("Low")), ("S".to_string(), "B".to_string(), "D".to_string()));
         assert_eq!(d.units["Big"].power.as_ref().unwrap().per90, 800.0 * 90.0 / 50.0);
         assert_eq!(tier("Tank"), "B", "alone among 2-cost tanks: the middle");
-        assert_eq!(tier("Gnar"), "", "ammo units are not measured per mana");
+        let gnar = d.units["Gnar"].power.clone().unwrap();
+        assert_eq!(gnar.basis, "attacks", "no mana cast: measured over attacks");
         assert_eq!(tier("Five"), "", "tier lists are for 1-3 costs");
         assert!(d.units["Five"].power.as_ref().unwrap().per90 > 0.0, "but its value is still measured");
         let mut edits = std::collections::BTreeMap::new();
