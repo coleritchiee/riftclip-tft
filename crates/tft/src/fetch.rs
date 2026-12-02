@@ -5,7 +5,7 @@
 //! request). At most once a day unless asked, a short pause between requests.
 
 use crate::model::Dataset;
-use crate::tftflow::{self, AUGMENTS_GLOBAL, COMPS_GLOBAL, ITEMS_GLOBAL, SITE, UNITS_GLOBAL};
+use crate::tftflow::{self, AUGMENTS_GLOBAL, COMPS_GLOBAL, ITEMS_GLOBAL, SITE, TRAITS_GLOBAL, UNITS_GLOBAL};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
@@ -45,7 +45,7 @@ pub fn download() -> Result<Dataset, String> {
     // The data scripts are in the page cache; look there first.
     scripts.sort_by_key(|u| !u.contains("/autoptimize/"));
 
-    let wanted = [COMPS_GLOBAL, UNITS_GLOBAL, ITEMS_GLOBAL, AUGMENTS_GLOBAL];
+    let wanted = [COMPS_GLOBAL, UNITS_GLOBAL, ITEMS_GLOBAL, AUGMENTS_GLOBAL, TRAITS_GLOBAL];
     let mut found: HashMap<&str, Value> = HashMap::new();
     for url in scripts {
         if found.len() == wanted.len() {
@@ -81,6 +81,7 @@ pub fn download() -> Result<Dataset, String> {
             .get(AUGMENTS_GLOBAL)
             .map(tftflow::parse_augments)
             .unwrap_or_default(),
+        traits: found.get(TRAITS_GLOBAL).map(tftflow::parse_traits).unwrap_or_default(),
         set: String::new(),
         fetched_at: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -172,8 +173,108 @@ pub fn load(cache_dir: &Path, refresh: bool) -> Result<Dataset, String> {
     }
 }
 
+// ---------------------------------------------------------------- images
+
+/// Folder under the cache folder where icons are kept.
+pub const IMAGE_DIR: &str = "img";
+
+/// The file an icon is kept in: its path on tftflow.com, flattened.
+pub fn image_file(cache_dir: &Path, url: &str) -> Option<std::path::PathBuf> {
+    let path = url.strip_prefix(SITE)?.split('?').next()?;
+    let name: String = path.trim_start_matches('/').trim_start_matches("wp-content/uploads/").replace('/', "_");
+    let ok = !name.is_empty() && name.len() < 200 && name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) && !name.starts_with('.');
+    ok.then(|| cache_dir.join(IMAGE_DIR).join(name))
+}
+
+/// Every icon URL the dataset uses, the ones the comps show first.
+fn icon_urls(data: &Dataset) -> Vec<String> {
+    let mut used_items: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    let mut used_augments: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    let mut first: Vec<String> = Vec::new();
+    for c in &data.comps {
+        used_items.extend(c.items.iter().map(String::as_str));
+        used_items.extend(c.core_items.iter().chain(c.good_items.iter()).map(String::as_str));
+        used_augments.extend(c.augments.iter().map(String::as_str));
+        for g in &c.conditions {
+            first.extend(g.entries.iter().map(|e| e.icon.clone()));
+        }
+    }
+    first.extend(data.units.values().map(|u| u.icon.clone()));
+    first.extend(data.items.values().filter(|i| i.is_component() || used_items.contains(i.api.as_str())).map(|i| i.icon.clone()));
+    first.extend(data.traits.values().map(|t| t.icon.clone()));
+    first.extend(data.augments.values().filter(|a| used_augments.contains(a.api.as_str())).map(|a| a.icon.clone()));
+    first.extend(data.items.values().map(|i| i.icon.clone()));
+    let mut seen = std::collections::HashSet::new();
+    first.into_iter().filter(|u| u.starts_with(SITE) && seen.insert(u.clone())).collect()
+}
+
+/// Icons not cached yet.
+pub fn missing_images(data: &Dataset, cache_dir: &Path) -> Vec<String> {
+    icon_urls(data).into_iter().filter(|u| image_file(cache_dir, u).is_some_and(|f| !f.exists())).collect()
+}
+
+/// Download the icons not cached yet, a few at a time. Returns how many were
+/// saved. Already cached icons are never downloaded again.
+pub fn cache_images(data: &Dataset, cache_dir: &Path) -> usize {
+    let missing = missing_images(data, cache_dir);
+    if missing.is_empty() {
+        return 0;
+    }
+    let _ = std::fs::create_dir_all(cache_dir.join(IMAGE_DIR));
+    let Ok(http) = Http::new() else { return 0 };
+    let queue = std::sync::Mutex::new(missing.into_iter());
+    let saved = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| loop {
+                let Some(url) = queue.lock().unwrap().next() else { break };
+                let Some(file) = image_file(cache_dir, &url) else { continue };
+                std::thread::sleep(Duration::from_millis(100));
+                let bytes = http.0.get(&url).send().ok().filter(|r| r.status().is_success()).and_then(|r| r.bytes().ok());
+                if let Some(b) = bytes.filter(|b| !b.is_empty()) {
+                    let tmp = file.with_extension("part");
+                    if std::fs::write(&tmp, &b).is_ok() && std::fs::rename(&tmp, &file).is_ok() {
+                        saved.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    saved.into_inner()
+}
+
+/// Point every icon that is cached at its file instead of tftflow.com.
+pub fn localize(data: &mut Dataset, cache_dir: &Path) {
+    let local = |url: &mut String| {
+        if let Some(f) = image_file(cache_dir, url).filter(|f| f.exists()) {
+            *url = f.to_string_lossy().into_owned();
+        }
+    };
+    data.units.values_mut().for_each(|u| local(&mut u.icon));
+    data.items.values_mut().for_each(|i| local(&mut i.icon));
+    data.augments.values_mut().for_each(|a| local(&mut a.icon));
+    data.traits.values_mut().for_each(|t| local(&mut t.icon));
+    for c in &mut data.comps {
+        for g in &mut c.conditions {
+            g.entries.iter_mut().for_each(|e| local(&mut e.icon));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn image_files_are_flat_and_safe() {
+        let dir = std::path::Path::new("/c");
+        assert_eq!(
+            super::image_file(dir, "https://tftflow.com/wp-content/uploads/tftImages/items/icon/t_deathblade.png?x=1"),
+            Some(dir.join("img").join("tftImages_items_icon_t_deathblade.png"))
+        );
+        assert_eq!(super::image_file(dir, "https://elsewhere.com/a.png"), None);
+        assert_eq!(super::image_file(dir, "https://tftflow.com/wp-content/uploads/../../x.png"), None);
+        assert_eq!(super::image_file(dir, "https://tftflow.com/a b.png"), None);
+    }
+
     /// Downloads from tftflow.com: `cargo test -p tft -- --ignored live`.
     #[test]
     #[ignore]

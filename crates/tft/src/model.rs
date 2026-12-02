@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// tftflow's tiers, weakest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Tier {
     D,
+    #[default]
     C,
     B,
     A,
@@ -118,7 +119,52 @@ pub struct Carry {
     pub builds: Vec<Build>,
 }
 
+/// A unit on the comp's final board. Hexes are numbered 0..27, seven to a
+/// row; row 0 is the front row on tftflow's board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoardSlot {
+    pub hex: u8,
+    pub unit: String,
+    pub items: Vec<String>,
+}
+
+/// One slot of an opener's formula: one of these units, or any unit of a trait.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OpenerSlot {
+    pub units: Vec<String>,
+    #[serde(default)]
+    pub trait_api: Option<String>,
+}
+
+/// An early board tftflow suggests for a comp.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Opener {
+    pub name: String,
+    pub formula: Vec<OpenerSlot>,
+    pub example: Vec<String>,
+}
+
+/// One thing that raises a comp's tier, as its page lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConditionEntry {
+    pub kind: ConditionKind,
+    /// Augment or item API name; for custom conditions `custom:<id>:<unit>`.
+    pub key: String,
+    pub name: String,
+    pub icon: String,
+    /// The unit it is for, e.g. the carry that holds an artifact.
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+/// Conditions that each raise the comp by `modifier` tiers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConditionGroup {
+    pub modifier: i32,
+    pub entries: Vec<ConditionEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Comp {
     /// tftflow's post id.
     pub id: u64,
@@ -148,6 +194,21 @@ pub struct Comp {
     pub good_items: Vec<String>,
     /// Higher priority first.
     pub components: Vec<ComponentRow>,
+    #[serde(default)]
+    pub board_slots: Vec<BoardSlot>,
+    /// Kinds of augments to take, e.g. ["Econ", "Combat", "Combat"].
+    #[serde(default)]
+    pub augment_setup: Vec<String>,
+    #[serde(default)]
+    pub openers: Vec<Opener>,
+    #[serde(default)]
+    pub conditions: Vec<ConditionGroup>,
+    /// tftflow's variations of the comp: (name, econ strategy).
+    #[serde(default)]
+    pub variations: Vec<(String, String)>,
+    /// Traits active on the final board: (trait API name, units in it).
+    #[serde(default)]
+    pub traits: Vec<(String, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -156,7 +217,29 @@ pub struct Unit {
     pub name: String,
     pub cost: u8,
     pub icon: String,
+    /// Trait API names.
     pub traits: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trait {
+    pub api: String,
+    pub name: String,
+    pub icon: String,
+    /// Unit counts at which it becomes active, lowest first.
+    pub breakpoints: Vec<u32>,
+}
+
+impl Trait {
+    /// A trait of one unit only (always active, no synergy).
+    pub fn is_unique(&self) -> bool {
+        self.breakpoints.first().is_none_or(|&b| b <= 1)
+    }
+
+    /// How many breakpoints `n` units reach.
+    pub fn reached(&self, n: u32) -> usize {
+        self.breakpoints.iter().filter(|&&b| n >= b).count()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,6 +276,8 @@ pub struct Dataset {
     pub units: BTreeMap<String, Unit>,
     pub items: BTreeMap<String, Item>,
     pub augments: BTreeMap<String, Augment>,
+    #[serde(default)]
+    pub traits: BTreeMap<String, Trait>,
 }
 
 impl Dataset {

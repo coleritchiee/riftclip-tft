@@ -729,25 +729,105 @@ pub fn update_install(state: State<AppState>) -> Result<(), String> {
 
 // ---------------------------------------------------------------- TFT lines
 
-/// tftflow's comps for the current set, with the units, items and augments
-/// the Lines page offers. Cached a day in the data folder (`tftflow`);
-/// `refresh` downloads again. Nothing is read from the game.
+fn tft_dir(state: &AppState) -> std::path::PathBuf {
+    state.base_dir.join("tftflow")
+}
+
+/// tftflow's comps for the current set, with the units, items, augments and
+/// traits the Lines page offers. Cached a day in the data folder (`tftflow`);
+/// `refresh` downloads again. Icons are kept in `tftflow/img`: ones not kept
+/// yet are downloaded in the background, and `tft-images` is sent to the
+/// window when they are in. Nothing is read from the game.
 #[tauri::command(async)]
-pub fn tft_data(state: State<AppState>, refresh: bool) -> Result<tft::Dataset, String> {
+pub fn tft_data(app: AppHandle, state: State<AppState>, refresh: bool) -> Result<tft::Dataset, String> {
     if !refresh {
         if let Some(d) = state.tft.lock().unwrap().clone() {
             return Ok(d);
         }
     }
-    let data = tft::fetch::load(&state.base_dir.join("tftflow"), refresh).map_err(|e| format!("could not load comps from tftflow.com: {e}"))?;
+    let dir = tft_dir(&state);
+    let raw = tft::fetch::load(&dir, refresh).map_err(|e| format!("could not load comps from tftflow.com: {e}"))?;
+    let mut data = raw.clone();
+    tft::fetch::localize(&mut data, &dir);
     *state.tft.lock().unwrap() = Some(data.clone());
+    if !tft::fetch::missing_images(&raw, &dir).is_empty() && !state.tft_images.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        std::thread::spawn(move || {
+            let saved = tft::fetch::cache_images(&raw, &dir);
+            let state = app.state::<AppState>();
+            let mut data = raw;
+            tft::fetch::localize(&mut data, &dir);
+            *state.tft.lock().unwrap() = Some(data);
+            state.tft_images.store(false, std::sync::atomic::Ordering::SeqCst);
+            if saved > 0 {
+                let _ = app.emit("tft-images", saved);
+            }
+        });
+    }
     Ok(data)
 }
 
-/// Lines ranked against what the player entered, best first.
+/// Lines ranked against what the player entered: by tier with the
+/// conditions they meet, then by fit.
 #[tauri::command]
 pub fn tft_rank(state: State<AppState>, inventory: tft::Inventory) -> Result<Vec<tft::LineScore>, String> {
     let guard = state.tft.lock().unwrap();
     let data = guard.as_ref().ok_or("The comps are not loaded yet.")?;
     Ok(tft::rank(data, &inventory))
+}
+
+fn tft_edits_file(state: &AppState) -> std::path::PathBuf {
+    tft_dir(state).join("packages.json")
+}
+
+/// The player's edits to packages and feeders (`tftflow/packages.json`, which
+/// can also be edited by hand).
+fn read_tft_edits(state: &AppState) -> tft::packages::Edits {
+    std::fs::read_to_string(tft_edits_file(state)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Packages, feeders and pivots, with the player's edits applied.
+#[tauri::command(async)]
+pub fn tft_analysis(state: State<AppState>) -> Result<tft::packages::Analysis, String> {
+    let guard = state.tft.lock().unwrap();
+    let data = guard.as_ref().ok_or("The comps are not loaded yet.")?;
+    Ok(tft::packages::analyze(data, &read_tft_edits(&state)))
+}
+
+/// The player's edits as they are saved.
+#[tauri::command]
+pub fn tft_get_edits(state: State<AppState>) -> tft::packages::Edits {
+    read_tft_edits(&state)
+}
+
+/// Save the player's edits and return the result.
+#[tauri::command(async)]
+pub fn tft_save_edits(state: State<AppState>, edits: tft::packages::Edits) -> Result<tft::packages::Analysis, String> {
+    let file = tft_edits_file(&state);
+    std::fs::create_dir_all(tft_dir(&state)).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&edits).map_err(|e| e.to_string())?;
+    let tmp = file.with_extension("part");
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| format!("could not save {}: {e}", file.display()))?;
+    let guard = state.tft.lock().unwrap();
+    let data = guard.as_ref().ok_or("The comps are not loaded yet.")?;
+    Ok(tft::packages::analyze(data, &edits))
+}
+
+fn tft_tags_file(state: &AppState) -> std::path::PathBuf {
+    tft_dir(state).join("shop_tags.json")
+}
+
+/// The units to highlight in the shop and the player's saved tag sets
+/// (`tftflow/shop_tags.json`).
+#[tauri::command]
+pub fn tft_get_tags(state: State<AppState>) -> tft::shop::ShopTags {
+    std::fs::read_to_string(tft_tags_file(&state)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn tft_save_tags(state: State<AppState>, tags: tft::shop::ShopTags) -> Result<(), String> {
+    let file = tft_tags_file(&state);
+    std::fs::create_dir_all(tft_dir(&state)).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&tags).map_err(|e| e.to_string())?;
+    let tmp = file.with_extension("part");
+    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &file)).map_err(|e| format!("could not save {}: {e}", file.display()))
 }

@@ -499,3 +499,82 @@ details.more[open] summary::before { transform: rotate(90deg); }
 .tft-board .dim { margin-right: 6px; font-size: 12px; }
 .small { font-size: 12px; }
 .tft-lines a { color: var(--dim); }
+.tft-ico.xs { width: 16px; height: 16px; border-radius: 3px; }
+.tft-ico.trait { background: #2a2f3a; border-radius: 50%; padding: 2px; }
+.tft-chip.on { box-shadow: inset 0 0 0 2px var(--up); color: var(--text); }
+.tft-chip.static { cursor: default; display: inline-flex; align-items: center; gap: 5px; background: var(--s2); border-radius: 9px; font-weight: 550; }
+.tft-chip .dim { font-size: 11px; }
+.tft-tile { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; width: 52px; position: relative; }
+.tft-tile .nm { font-size: 10.5px; color: var(--dim); text-align: center; line-height: 1.1; max-width: 52px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tft-tile .heldmark { position: absolute; top: -4px; right: 2px; background: var(--up); color: #04140e; font-size: 10px; font-weight: 800; border-radius: 6px; padding: 0 4px; }
+.tft-traits { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
+.tft-trait { display: inline-flex; align-items: center; gap: 4px; color: #c9cfdb; }
+.tft-trait b { font-family: var(--mono); }
+.tft-compchip { padding: 3px 9px 3px 4px; font-size: 12.5px; gap: 6px; }
+.tft-tier.sm { min-width: 0; font-size: 11px; padding: 1px 5px; border-radius: 5px; }
+.tft-tiergroup { display: flex; flex-direction: column; gap: 10px; }
+.tft-tierhead { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 12.5px; }
+.tft-line { cursor: pointer; }
+.tft-line:hover { box-shadow: inset 0 0 0 1px var(--line2); }
+.tft-raise { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: 12px; color: var(--up); }
+.tft-feeder-hints > h3 { margin-bottom: 8px; }
+.tft-detail { display: flex; flex-direction: column; gap: 12px; }
+.tft-dhead { display: flex; align-items: center; gap: 12px; }
+.tft-dhead .title { flex: 1; min-width: 0; }
+.tft-dhead h2 { font-size: 22px; font-weight: 800; }
+.tft-reasons.big { margin-top: 0; align-items: center; }
+.tft-dgrid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; align-items: start; }
+@media (max-width: 1350px) { .tft-dgrid { grid-template-columns: 1fr; } }
+.tft-dgrid .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tft-sec { display: flex; flex-direction: column; gap: 10px; }
+.tft-sec > h3 { margin-bottom: 0; }
+.tft-sec .desc { margin: 0; color: #c9cfdb; }
+.tft-hexboard { padding: 4px 0 14px; }
+.hexrow { display: flex; gap: 4px; }
+.hexrow + .hexrow { margin-top: -6px; }
+.hexrow.odd { margin-left: 30px; }
+.hexcell { position: relative; width: 56px; height: 64px; flex: none; }
+.hex { width: 56px; height: 64px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background: var(--line2); display: grid; place-items: center; }
+.hex.empty { background: var(--s3); opacity: .7; }
+.hex .in { width: 50px; height: 58px; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); background-size: cover; background-position: center; }
+.hex.cost1 { background: #7d838f; } .hex.cost2 { background: #1fa35c; } .hex.cost3 { background: #2f7de1; }
+.hex.cost4 { background: #b04ce0; } .hex.cost5 { background: #e3a92a; } .hex.cost6 { background: #ff5b6e; }
+.hexname { position: absolute; left: 0; right: 0; top: 26px; text-align: center; font-size: 10px; font-weight: 700; text-shadow: 0 1px 2px #000, 0 0 4px #000; pointer-events: none; }
+.hexitems { position: absolute; left: 0; right: 0; bottom: -8px; display: flex; justify-content: center; gap: 1px; }
+.tft-carryfull { display: flex; gap: 12px; align-items: flex-start; }
+.tft-carryfull .who { width: 150px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tft-carryfull .builds { display: flex; flex-direction: column; gap: 6px; }
+.tft-build .lbl { width: 90px; font-size: 12px; }
+.tft-wants { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.tft-condgroup { display: flex; flex-direction: column; gap: 6px; }
+.tft-condgroup .hd { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.tft-opener { display: flex; flex-direction: column; gap: 6px; }
+.tft-opener + .tft-opener { border-top: 1px solid var(--line); padding-top: 10px; }
+.tft-opener .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tft-opener .lbl { width: 60px; font-size: 12px; }
+.tft-opener .slot { display: inline-flex; gap: 2px; align-items: center; }
+.tft-opener .slot.flex { padding: 2px 4px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--line2); }
+.tft-aug-setup { display: flex; align-items: center; gap: 6px; }
+.tft-full { display: flex; flex-direction: column; gap: 10px; max-width: 1200px; }
+.tft-full.wide { max-width: 1500px; }
+.tft-entries { display: flex; flex-direction: column; gap: 8px; }
+.tft-entries > p { margin: 0 0 4px; max-width: 900px; }
+.tft-entries-bar { display: flex; align-items: center; gap: 12px; }
+.tft-entries-bar input { width: 320px; }
+.tft-entries-bar .primary { margin-left: auto; }
+.tft-pkg { display: flex; align-items: center; gap: 14px; padding: 10px 12px; background: var(--s1); border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+.tft-pkg .units { display: flex; gap: 2px; flex: none; }
+.tft-pkg .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.tft-pkg .acts { display: flex; gap: 2px; flex: none; }
+.tft-sec .tft-pkg { background: var(--s2); box-shadow: none; }
+.tft-draft { display: flex; flex-direction: column; gap: 10px; }
+.tft-draft .btns { display: flex; justify-content: flex-end; gap: 8px; }
+.tft-hidden summary { cursor: pointer; color: var(--dim); margin: 6px 0; }
+.tft-hidden .tft-pkg { opacity: .7; margin-bottom: 6px; }
+.tft-tile .tagnote { position: absolute; top: -4px; right: 2px; background: var(--gold); color: #1a1204; font-size: 10px; font-weight: 800; border-radius: 6px; padding: 0 4px; }
+.tft-save { display: flex; align-items: center; gap: 12px; padding: 8px 10px; background: var(--s2); border-radius: 10px; }
+.tft-save .tft-held { flex: 1; margin: 0; }
+.tft-save .acts { display: flex; gap: 2px; }
+.tft-tagrow { display: flex; gap: 10px; align-items: flex-start; }
+.tft-tagrow > .tft-tier { margin-top: 6px; }
+.tft-tagrow .tft-held { margin: 0; }

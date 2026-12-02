@@ -23,6 +23,7 @@ pub const COMPS_GLOBAL: &str = "compositionDataGlobal";
 pub const UNITS_GLOBAL: &str = "championDataGlobal";
 pub const ITEMS_GLOBAL: &str = "itemTooltipDataGlobal";
 pub const AUGMENTS_GLOBAL: &str = "augmentTooltipDataGlobal";
+pub const TRAITS_GLOBAL: &str = "traitTooltipDataGlobal";
 
 /// The JSON object a script assigns to `window.<name>`, if it does.
 pub fn extract_global(script: &str, name: &str) -> Option<Value> {
@@ -158,6 +159,8 @@ struct RawComp {
     composition_augments: Vec<Value>,
     #[serde(default)]
     variation_order: Vec<Value>,
+    #[serde(default)]
+    composition_trait_breakpoints: Vec<Value>,
 }
 
 fn names(list: &[Value], key: &str) -> Vec<String> {
@@ -193,6 +196,18 @@ pub fn parse_comps(global: &Value) -> Vec<Comp> {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
+            let variations = r
+                .variation_order
+                .iter()
+                .map(|v| (str_field(v, "variation_name"), str_field(v, "econ_strategy")))
+                .filter(|(n, _)| !n.is_empty())
+                .collect();
+            let traits = r
+                .composition_trait_breakpoints
+                .iter()
+                .map(|t| (str_field(t, "trait_api_name"), str_field(t, "active_breakpoint").parse().unwrap_or(0)))
+                .filter(|(t, n)| !t.is_empty() && *n > 0)
+                .collect();
             Comp {
                 id: r.id,
                 name: r.name,
@@ -217,6 +232,12 @@ pub fn parse_comps(global: &Value) -> Vec<Comp> {
                 core_items: Vec::new(),
                 good_items: Vec::new(),
                 components: Vec::new(),
+                board_slots: Vec::new(),
+                augment_setup: Vec::new(),
+                openers: Vec::new(),
+                conditions: Vec::new(),
+                variations,
+                traits,
             }
         })
         .collect();
@@ -244,7 +265,7 @@ pub fn parse_units(global: &Value) -> BTreeMap<String, Unit> {
                 .and_then(Value::as_array)
                 .map(|t| {
                     t.iter()
-                        .map(|t| str_field(t, "name"))
+                        .map(|t| str_field(t, "apiName"))
                         .filter(|n| !n.is_empty())
                         .collect()
                 })
@@ -316,6 +337,25 @@ pub fn parse_augments(global: &Value) -> BTreeMap<String, Augment> {
         .collect()
 }
 
+pub fn parse_traits(global: &Value) -> BTreeMap<String, Trait> {
+    let Some(map) = global.as_object() else {
+        return BTreeMap::new();
+    };
+    map.iter()
+        .map(|(api, v)| {
+            let mut breakpoints: Vec<u32> = v
+                .get("effects")
+                .and_then(Value::as_array)
+                .map(|e| e.iter().filter_map(|e| str_field(e, "minUnits").parse().ok()).collect())
+                .unwrap_or_default();
+            breakpoints.sort_unstable();
+            breakpoints.dedup();
+            let t = Trait { api: api.clone(), name: str_field(v, "name"), icon: abs(&str_field(v, "icon_url")), breakpoints };
+            (api.clone(), t)
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------- comp pages
 
 /// What a comp's page adds to the comps script.
@@ -326,6 +366,10 @@ pub struct PageInfo {
     pub core_items: Vec<String>,
     pub good_items: Vec<String>,
     pub components: Vec<ComponentRow>,
+    pub board_slots: Vec<BoardSlot>,
+    pub augment_setup: Vec<String>,
+    pub openers: Vec<Opener>,
+    pub conditions: Vec<ConditionGroup>,
 }
 
 fn sel(s: &str) -> Selector {
@@ -527,6 +571,72 @@ pub fn parse_comp_page(html: &str) -> PageInfo {
             info.components.push(ComponentRow { component, results });
         }
     }
+
+    // The final board: hexes with a unit, and its items.
+    if let Some(grid) = doc.select(&sel("#team-builder-svg #hexagon-grid")).next() {
+        for hex in grid.select(&sel(".hex-container[data-index]")) {
+            let Some(index) = hex.value().attr("data-index").and_then(|i| i.parse::<u8>().ok()) else { continue };
+            let Some(unit) = hex.select(&sel(".champion-icon[data-champion-apiname]")).next().and_then(|u| u.value().attr("data-champion-apiname")) else {
+                continue;
+            };
+            info.board_slots.push(BoardSlot { hex: index, unit: unit.to_string(), items: item_names(&hex) });
+        }
+    }
+
+    // Augment setup: the kinds of augment to take.
+    if let Some(setup) = doc.select(&sel(".comp-augment-priority")).next() {
+        info.augment_setup = setup.select(&sel(".augment-tag-name")).map(|t| text(&t)).filter(|t| !t.is_empty()).collect();
+    }
+
+    // Openers: a formula (slots of units or a trait) and an example board.
+    if let Some(list) = doc.select(&sel(".custom-openers-container")).next() {
+        for o in list.select(&sel(".custom-opener-container")) {
+            let name = o.select(&sel(".custom-opener-name")).next().map(|n| text(&n)).unwrap_or_default();
+            let formula = o
+                .select(&sel(".custom-opener-formula .custom-opener-slot"))
+                .map(|slot| OpenerSlot {
+                    units: slot.select(&sel("[data-champion-apiname]")).filter_map(|u| u.value().attr("data-champion-apiname")).map(String::from).collect(),
+                    trait_api: slot.select(&sel("[data-trait-apiname]")).next().and_then(|t| t.value().attr("data-trait-apiname")).map(String::from),
+                })
+                .filter(|s| !s.units.is_empty() || s.trait_api.is_some())
+                .collect();
+            let example = o
+                .select(&sel(".custom-opener-example [data-champion-apiname]"))
+                .filter_map(|u| u.value().attr("data-champion-apiname"))
+                .map(String::from)
+                .collect();
+            info.openers.push(Opener { name, formula, example });
+        }
+    }
+
+    // Conditions that raise the tier, grouped by how much.
+    if let Some(body) = doc.select(&sel("#strong-conditions-body-static, .strong-conditions-body-static")).next() {
+        for group in body.select(&sel(".condition-tier-group")) {
+            let title = group.select(&sel(".condition-tier-title")).next().map(|t| text(&t)).unwrap_or_default();
+            let modifier = title.trim_start_matches('+').split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(1);
+            let mut entries = Vec::new();
+            for item in group.select(&sel(".condition-item")) {
+                let name = item.select(&sel(".modal-item-name")).next().map(|n| text(&n)).unwrap_or_default();
+                let Some(icon) = item.select(&sel(".condition-icon-relative > img")).next() else { continue };
+                let v = icon.value();
+                let src = abs(v.attr("src").unwrap_or_default());
+                let source = item.select(&sel(".condition-source-overlay img[alt]")).next().and_then(|i| i.value().attr("alt")).map(String::from);
+                let (kind, key) = if let Some(a) = v.attr("data-augment-apiname") {
+                    (ConditionKind::Augment, a.to_string())
+                } else if let Some(i) = v.attr("data-item-apiname") {
+                    (ConditionKind::Item, i.to_string())
+                } else if let Some(id) = v.attr("data-custom-condition-id") {
+                    (ConditionKind::Custom, format!("custom:{id}:{}", v.attr("data-linked-entity-apiname").unwrap_or_default()))
+                } else {
+                    continue;
+                };
+                entries.push(ConditionEntry { kind, key, name, icon: src, source });
+            }
+            if !entries.is_empty() {
+                info.conditions.push(ConditionGroup { modifier, entries });
+            }
+        }
+    }
     info
 }
 
@@ -537,6 +647,12 @@ impl Comp {
         self.core_items = page.core_items;
         self.good_items = page.good_items;
         self.components = page.components;
+        self.board_slots = page.board_slots;
+        self.augment_setup = page.augment_setup;
+        self.openers = page.openers;
+        if !page.conditions.is_empty() {
+            self.conditions = page.conditions;
+        }
     }
 }
 
@@ -627,7 +743,7 @@ Object.assign(window.compositionDataGlobal,{"1":{"ID":1,"name":"A"}});
     #[test]
     fn reads_units_items_and_augments() {
         let units: Value = serde_json::from_str(
-            r#"{"DA_Vayne19":{"name":"Vayne","cost":"4","teamBuilder":"Yes","tileIcon_url":"/v.png","traits":[{"name":"Rock"},{"name":"Trickshot"}]},
+            r#"{"DA_Vayne19":{"name":"Vayne","cost":"4","teamBuilder":"Yes","tileIcon_url":"/v.png","traits":[{"apiName":"DA_DemonVision19","name":"Rock"},{"apiName":"DA_Trickshot19","name":"Trickshot"}]},
                 "DA_Dummy":{"name":"Dummy","cost":"0","teamBuilder":"No"}}"#,
         )
         .unwrap();
@@ -637,7 +753,7 @@ Object.assign(window.compositionDataGlobal,{"1":{"ID":1,"name":"A"}});
             (u["DA_Vayne19"].cost, u["DA_Vayne19"].icon.as_str()),
             (4, "https://tftflow.com/v.png")
         );
-        assert_eq!(u["DA_Vayne19"].traits, vec!["Rock", "Trickshot"]);
+        assert_eq!(u["DA_Vayne19"].traits, vec!["DA_DemonVision19", "DA_Trickshot19"]);
         let items: Value = serde_json::from_str(
             r#"{"DA_Deathblade":{"name":"Deathblade","icon_url":"/d.png","recipe":[{"apiName":"DA_Component_BFSword"},{"apiName":"DA_Component_BFSword"}]},
                 "DA_Component_BFSword":{"name":"B.F. Sword","recipe":[]}}"#,
@@ -705,5 +821,33 @@ Object.assign(window.compositionDataGlobal,{"1":{"ID":1,"name":"A"}});
             p.components[1].results[0],
             ("DA_GuinsoosRageblade".to_string(), ItemLabel::Core)
         );
+        // The final board, only from the comp's own board (not the enemy one).
+        assert_eq!(
+            p.board_slots,
+            vec![
+                BoardSlot { hex: 0, unit: "DA_Zac19".into(), items: vec!["DA_WarmogsArmor".into()] },
+                BoardSlot { hex: 27, unit: "DA_Vayne19".into(), items: vec!["DA_GuinsoosRageblade".into(), "DA_KrakensFury".into()] },
+            ]
+        );
+        assert_eq!(p.augment_setup, vec!["Econ", "Combat"]);
+        assert_eq!(p.openers.len(), 1);
+        let o = &p.openers[0];
+        assert_eq!(o.name, "Pentakill K/DA");
+        assert_eq!(o.formula.len(), 3);
+        assert_eq!(o.formula[1].units, vec!["DA_Briar19", "DA_Yunara19"]);
+        assert_eq!(o.formula[2].trait_api.as_deref(), Some("DA_Pentakill19"));
+        assert_eq!(o.example, vec!["DA_Gnar19", "DA_Karthus19"]);
+        assert_eq!(p.conditions.len(), 2);
+        let g = &p.conditions[0];
+        assert_eq!(g.modifier, 1);
+        assert_eq!(
+            (g.entries[0].kind, g.entries[0].key.as_str(), g.entries[0].source.as_deref()),
+            (ConditionKind::Item, "DA_Artifact_GoldCollector", Some("Vayne"))
+        );
+        assert_eq!(
+            (g.entries[1].kind, g.entries[1].key.as_str(), g.entries[1].name.as_str()),
+            (ConditionKind::Custom, "custom:5:DA_Malzahar19", "Malzahar 3-Star")
+        );
+        assert_eq!((p.conditions[1].modifier, p.conditions[1].entries[0].key.as_str()), (2, "DA_Slammin"));
     }
 }

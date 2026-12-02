@@ -6,14 +6,16 @@
 //! can be unit tested anywhere.
 
 pub mod model;
+pub mod packages;
 pub mod rank;
+pub mod shop;
 pub mod tftflow;
 
 #[cfg(feature = "client")]
 pub mod fetch;
 
 pub use model::{
-    Augment, Build, Carry, Comp, ComponentRow, Condition, ConditionKind, Dataset, Item, ItemLabel,
-    Tier, Unit,
+    Augment, BoardSlot, Build, Carry, Comp, ComponentRow, Condition, ConditionEntry, ConditionGroup,
+    ConditionKind, Dataset, Item, ItemLabel, Opener, OpenerSlot, Tier, Trait, Unit,
 };
 pub use rank::{rank, Inventory, LineScore, Reason};

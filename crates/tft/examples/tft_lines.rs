@@ -1,6 +1,6 @@
 //! Download tftflow's comps and rank them for an inventory, from the command
 //! line: `cargo run -p tft --example tft_lines -- [OUT_DIR] [API_NAME ...]`.
-//! Writes `dataset.json` and `ranked.json` to OUT_DIR when given, and prints
+//! Writes `dataset.json`, `ranked.json`, `inventory.json` and `analysis.json` to OUT_DIR when given, and prints
 //! the top lines. Names starting `DA_Component_` are components; units,
 //! augments and other items are told apart by the dataset.
 
@@ -33,5 +33,7 @@ fn main() {
         std::fs::write(dir.join("dataset.json"), serde_json::to_string(&data).unwrap()).unwrap();
         std::fs::write(dir.join("ranked.json"), serde_json::to_string(&ranked).unwrap()).unwrap();
         std::fs::write(dir.join("inventory.json"), serde_json::to_string(&inv).unwrap()).unwrap();
+        let analysis = tft::packages::analyze(&data, &Default::default());
+        std::fs::write(dir.join("analysis.json"), serde_json::to_string(&analysis).unwrap()).unwrap();
     }
 }

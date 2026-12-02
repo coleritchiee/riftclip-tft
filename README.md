@@ -91,18 +91,38 @@ instant replays. Marks on its timeline come from you:
   them: three or more rerolls in a row mark a roll-down, F more than once in a row marks an XP buy.
   Clicking the shop's buttons is not seen. Turn this off in Settings > Teamfight Tactics.
 
-**TFT lines** (in the library window) ranks the current set's comps from
-[tftflow.com](https://tftflow.com/) against what you enter by hand: components (click adds,
-right-click removes), completed items, artifacts and emblems, units and augments. Each line shows
-why it scored: items your components make for it, components left over and what they go toward,
-units you hold on its board, and augments or items that raise its tier (tftflow's own conditions,
-up to its maximum tier). Opened, it shows its carries' best-in-slot builds, core and good items,
-component priority and final board. A comp that needs a hero augment you do not have goes last.
-**New game** clears your picks. Comps are downloaded at most once a day into the data folder
-(`tftflow`); **Refresh comps** downloads them again. To try the ranking from a terminal:
+**TFT lines** (in the library window) has four views, all built from the current set's comps on
+[tftflow.com](https://tftflow.com/) and what you enter by hand. Nothing is read from the game.
+
+- **Lines:** enter your components (click adds, right-click removes), completed items, artifacts and
+  emblems, units, augments and any of tftflow's other conditions you meet (e.g. a unit from an orb).
+  Lines are grouped **by tier**, each comp's tftflow tier raised by the conditions you meet (up to
+  its maximum tier), and ordered within a tier by fit: items your components make for it, units
+  you hold on its board. Each line shows why, and which conditions would raise it further. Feeders
+  that use your units show above the list. Click a line for everything tftflow has on it: the
+  final board with positions and items, active traits, when to play, every carry build, item
+  priority and which item each component goes into, openers, augment setup and augments, the tier
+  conditions (click one to say you have it), the packages in it, the comps you can pivot to and the
+  feeders that lead into it.
+- **Packages:** groups of 3 or 4 units that synergise on their own: every unit is in a trait the
+  group activates, and together they reach at least two trait breakpoints (their width). They are
+  found in the comps' boards (kept when two comps share one, or when it is wide on its own); comps
+  that share a package are easy to pivot between.
+- **Feeders:** early boards that are strong for tempo and play into real lines: tftflow's openers,
+  and cheap packages grown with the cheap units that add the most trait breakpoints.
+- **Shop tags:** the units to highlight in the shop: as many comps and single units as you like,
+  with named saves to switch between (`tftflow/shop_tags.json`). The in-game highlight itself is
+  not built yet.
+
+Packages and feeders can be renamed, edited, removed (and restored) or added in the window; the
+changes are kept in `tftflow/packages.json` in the data folder (editable by hand too) and survive
+refreshes. **New game** clears your picks. Comps are downloaded at most once a day into the data
+folder (`tftflow`) and their icons kept in `tftflow/img`; **Refresh comps** downloads them again. To
+try it from a terminal:
 
 ```
 cargo run -p tft --example tft_lines -- out DA_Component_RecurveBow DA_Component_NeedlesslyLargeRod
+cargo run -p tft --example tft_packages -- out/dataset.json
 ```
 
 ## Importing from Outplayed

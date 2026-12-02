@@ -1,8 +1,10 @@
 //! Ranking lines against what the player says they have.
 //!
-//! Each comp gets points from three places, all shown as reasons:
-//! - its tier, raised by the strong conditions (augments, items) the player
-//!   has, the way tftflow's own filter does, up to its maximum tier;
+//! Lines are listed by tier first: each comp's tftflow tier, raised by the
+//! conditions the player meets (augments, items, and tftflow's custom ones the
+//! player ticks), the way tftflow's own filter does, up to its maximum tier.
+//! Within a tier they are ordered by how well they fit what the player has:
+//!
 //! - items: completed items it wants (core 3, good or a carry's build 2, used
 //!   by the comp 1), and the components, paired up into the items worth the
 //!   most to it (a component left over counts 0.4 of the best item it can
@@ -27,6 +29,10 @@ pub struct Inventory {
     pub units: Vec<String>,
     #[serde(default)]
     pub augments: Vec<String>,
+    /// tftflow's custom conditions the player says they meet, by key
+    /// (`custom:<id>:<unit>`), e.g. a unit unlocked.
+    #[serde(default)]
+    pub conditions: Vec<String>,
 }
 
 impl Inventory {
@@ -35,6 +41,7 @@ impl Inventory {
             && self.items.is_empty()
             && self.units.is_empty()
             && self.augments.is_empty()
+            && self.conditions.is_empty()
     }
 }
 
@@ -189,25 +196,29 @@ fn best_plan(
 pub fn score(data: &Dataset, comp: &Comp, inv: &Inventory) -> LineScore {
     let mut reasons = Vec::new();
 
-    // Tier, raised by strong conditions met.
+    // Tier, raised by the conditions met: the groups on the comp's page, or
+    // the comps script's list when the page could not be read.
+    let held = |kind: ConditionKind, key: &str| match kind {
+        ConditionKind::Augment => inv.augments.iter().any(|a| a == key),
+        ConditionKind::Item => inv.items.iter().any(|a| a == key),
+        ConditionKind::Custom => inv.conditions.iter().any(|a| a == key),
+    };
     let mut steps = 0;
-    for c in &comp.strong {
-        let held = match c.kind {
-            ConditionKind::Augment => inv.augments.contains(&c.api),
-            ConditionKind::Item => inv.items.contains(&c.api),
-            ConditionKind::Custom => false,
-        };
-        if held
-            && !reasons
-                .iter()
-                .any(|r| matches!(r, Reason::Strong { api, .. } if *api == c.api))
-        {
-            steps += c.modifier;
-            reasons.push(Reason::Strong {
-                api: c.api.clone(),
-                kind: c.kind,
-                modifier: c.modifier,
-            });
+    let mut met = |kind: ConditionKind, key: &str, modifier: i32, reasons: &mut Vec<Reason>| {
+        if held(kind, key) && !reasons.iter().any(|r| matches!(r, Reason::Strong { api, .. } if api == key)) {
+            steps += modifier;
+            reasons.push(Reason::Strong { api: key.to_string(), kind, modifier });
+        }
+    };
+    if comp.conditions.is_empty() {
+        for c in &comp.strong {
+            met(c.kind, &c.api, c.modifier, &mut reasons);
+        }
+    } else {
+        for g in &comp.conditions {
+            for e in &g.entries {
+                met(e.kind, &e.key, g.modifier, &mut reasons);
+            }
         }
     }
     let tier = comp.tier.raised(steps, comp.max_tier);
@@ -308,13 +319,15 @@ pub fn score(data: &Dataset, comp: &Comp, inv: &Inventory) -> LineScore {
     }
 }
 
-/// Every comp, best line first.
+/// Every comp, best line first: by tier with conditions met, then by fit.
 pub fn rank(data: &Dataset, inv: &Inventory) -> Vec<LineScore> {
     let mut out: Vec<LineScore> = data.comps.iter().map(|c| score(data, c, inv)).collect();
+    // Playable first, then by tier (with conditions met), then by fit.
     out.sort_by(|a, b| {
-        b.score
-            .total_cmp(&a.score)
+        b.playable
+            .cmp(&a.playable)
             .then_with(|| b.tier.cmp(&a.tier))
+            .then_with(|| (b.item_points + b.unit_points).total_cmp(&(a.item_points + a.unit_points)))
             .then_with(|| a.name.cmp(&b.name))
     });
     out
@@ -342,27 +355,7 @@ mod tests {
     const TEAR: &str = "DA_Component_TearOfTheGoddess";
 
     fn comp(id: u64, name: &str, tier: Tier) -> Comp {
-        Comp {
-            id,
-            name: name.into(),
-            url: String::new(),
-            tier,
-            max_tier: Tier::S,
-            damage: String::new(),
-            econ: String::new(),
-            representative: String::new(),
-            required: None,
-            strong: Vec::new(),
-            board: Vec::new(),
-            units: Vec::new(),
-            items: Vec::new(),
-            augments: Vec::new(),
-            description: String::new(),
-            carries: Vec::new(),
-            core_items: Vec::new(),
-            good_items: Vec::new(),
-            components: Vec::new(),
-        }
+        Comp { id, name: name.into(), tier, max_tier: Tier::S, ..Default::default() }
     }
 
     fn data() -> Dataset {
@@ -423,7 +416,7 @@ mod tests {
             components: components.iter().map(|s| s.to_string()).collect(),
             units: units.iter().map(|s| s.to_string()).collect(),
             augments: augments.iter().map(|s| s.to_string()).collect(),
-            items: vec![],
+            ..Default::default()
         }
     }
 
@@ -442,8 +435,7 @@ mod tests {
     fn components_pair_into_the_items_a_line_wants() {
         let d = data();
         // Bow + Rod make the bow line's core item; Tears make the mana line's.
-        let r = rank(&d, &inv(&[BOW, ROD, SWORD], &[], &[]));
-        assert_eq!(r[0].comp_id, 1);
+        let r: Vec<LineScore> = rank(&d, &inv(&[BOW, ROD, SWORD], &[], &[])).into_iter().filter(|s| s.comp_id == 1).collect();
         assert!(r[0]
             .reasons
             .iter()
@@ -453,6 +445,38 @@ mod tests {
         assert!((r[0].item_points - 3.8).abs() < 1e-9);
         let r = rank(&d, &inv(&[TEAR, TEAR, SWORD], &[], &[]));
         assert_eq!(r[0].comp_id, 2);
+    }
+
+    #[test]
+    fn tier_comes_first_and_conditions_raise_it() {
+        let mut d = data();
+        // Fitting the B bow line well does not put it above the A mana line...
+        let r = rank(&d, &inv(&[BOW, ROD], &["Vayne", "Zac"], &[]));
+        assert_eq!(r.iter().map(|s| s.comp_id).collect::<Vec<_>>(), vec![2, 1, 3]);
+        // ...but its condition (Slammin, +2) makes it S, above the mana line.
+        let r = rank(&d, &inv(&[BOW, ROD], &["Vayne"], &["Slammin"]));
+        assert_eq!((r[0].comp_id, r[0].tier), (1, Tier::S));
+        // Within a tier, the better fit is first.
+        d.comps[1].tier = Tier::B;
+        let r = rank(&d, &inv(&[BOW, ROD], &[], &[]));
+        assert_eq!(r[0].comp_id, 1);
+        let r = rank(&d, &inv(&[TEAR, TEAR], &[], &[]));
+        assert_eq!(r[0].comp_id, 2);
+    }
+
+    #[test]
+    fn page_conditions_and_custom_ones_count() {
+        let mut d = data();
+        d.comps[1].conditions = vec![
+            ConditionGroup { modifier: 1, entries: vec![ConditionEntry { kind: ConditionKind::Custom, key: "custom:5:DA_Ahri".into(), name: "Ahri 3-star".into(), icon: String::new(), source: None }] },
+            ConditionGroup { modifier: 2, entries: vec![ConditionEntry { kind: ConditionKind::Item, key: "BlueBuff".into(), name: "Blue Buff".into(), icon: String::new(), source: None }] },
+        ];
+        let base = score(&d, &d.comps[1], &Inventory::default());
+        assert_eq!(base.tier, Tier::A);
+        let mut i = Inventory { conditions: vec!["custom:5:DA_Ahri".into()], ..Default::default() };
+        assert_eq!(score(&d, &d.comps[1], &i).tier, Tier::S);
+        i.items = vec!["BlueBuff".into()];
+        assert_eq!(score(&d, &d.comps[1], &i).tier, Tier::S, "capped at its maximum tier");
     }
 
     #[test]

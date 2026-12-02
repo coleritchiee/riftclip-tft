@@ -57,6 +57,8 @@ pub struct AppState {
     pub update: Mutex<Option<Result<update::UpdateInfo, String>>>,
     /// tftflow's comps for the Lines page, once loaded.
     pub tft: Mutex<Option<tft::Dataset>>,
+    /// Icons for the Lines page are being downloaded.
+    pub tft_images: std::sync::atomic::AtomicBool,
     commands: Mutex<Sender<Command>>,
     hotkeys: Mutex<Vec<(String, KeySpec, Hotkey)>>,
 }
@@ -453,6 +455,7 @@ fn main() {
         import_plan: Mutex::new(None),
         update: Mutex::new(None),
         tft: Mutex::new(None),
+        tft_images: std::sync::atomic::AtomicBool::new(false),
         commands: Mutex::new(tx),
         hotkeys: Mutex::new(Vec::new()),
     };
@@ -508,6 +511,11 @@ fn main() {
             commands::take_start_tab,
             commands::tft_data,
             commands::tft_rank,
+            commands::tft_analysis,
+            commands::tft_get_edits,
+            commands::tft_save_edits,
+            commands::tft_get_tags,
+            commands::tft_save_tags,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
