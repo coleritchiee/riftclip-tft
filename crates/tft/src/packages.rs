@@ -485,7 +485,7 @@ mod tests {
     use crate::model::{Comp, Opener, Tier, Trait, Unit};
 
     fn unit(api: &str, cost: u8, traits: &[&str]) -> (String, Unit) {
-        (api.into(), Unit { api: api.into(), name: api.into(), cost, icon: String::new(), traits: traits.iter().map(|s| s.to_string()).collect() })
+        (api.into(), Unit { api: api.into(), name: api.into(), cost, traits: traits.iter().map(|s| s.to_string()).collect(), ..Default::default() })
     }
     fn tr(api: &str, bps: &[u32]) -> (String, Trait) {
         (api.into(), Trait { api: api.into(), name: api.into(), icon: String::new(), breakpoints: bps.to_vec(), styles: vec![] })

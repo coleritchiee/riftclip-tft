@@ -12,6 +12,7 @@ pub mod packages;
 pub mod rank;
 pub mod shop;
 pub mod tftflow;
+pub mod units;
 
 #[cfg(feature = "client")]
 pub mod fetch;
@@ -20,6 +21,6 @@ pub mod riot;
 
 pub use model::{
     Augment, BoardSlot, Build, Carry, Comp, ComponentRow, Condition, ConditionEntry, ConditionGroup,
-    ConditionKind, Dataset, Item, ItemLabel, Opener, OpenerSlot, Tier, Trait, Unit,
+    ConditionKind, Dataset, Item, ItemLabel, Opener, OpenerSlot, Tier, Trait, Unit, UnitStats, Ability, Unlock,
 };
 pub use rank::{rank, Inventory, LineScore, Reason};

@@ -253,6 +253,48 @@ fn str_field(v: &Value, key: &str) -> String {
     }
 }
 
+/// Plain text from tftflow's tooltip HTML: line breaks kept, stat icons
+/// written as short names ("AD", "AP", "HP", ...), everything else dropped.
+pub fn plain_text(html: &str) -> String {
+    let doc = Html::parse_fragment(html);
+    let mut out = String::new();
+    for node in doc.root_element().descendants() {
+        match node.value() {
+            scraper::Node::Text(t) => out.push_str(t),
+            scraper::Node::Element(e) if e.name() == "br" => out.push('\n'),
+            scraper::Node::Element(e) if e.name() == "img" => {
+                let alt = e.attr("alt").unwrap_or_default().to_lowercase();
+                let key = alt.trim_start_matches("icon_").trim_end_matches(" icon").trim();
+                let short = match key {
+                    "ad" => "AD",
+                    "ap" => "AP",
+                    "health" | "hp" => "HP",
+                    "armor" => "Armor",
+                    "mr" | "magicresist" => "MR",
+                    "as" | "attackspeed" => "AS",
+                    "mana" | "manaregen" => "Mana",
+                    "range" => "Range",
+                    "crit" | "critchance" => "Crit",
+                    _ => "",
+                };
+                // Other icons (traits and the like) are followed by their name.
+                out.push_str(short);
+            }
+            _ => {}
+        }
+    }
+    // Tidy spaces, keeping line breaks.
+    out.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
+fn num_field(v: &Value, key: &str) -> f64 {
+    match v.get(key) {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+        Some(Value::String(s)) => s.trim().parse().unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
 pub fn parse_units(global: &Value) -> BTreeMap<String, Unit> {
     let Some(map) = global.as_object() else {
         return BTreeMap::new();
@@ -260,31 +302,41 @@ pub fn parse_units(global: &Value) -> BTreeMap<String, Unit> {
     map.iter()
         .filter(|(_, v)| v.get("teamBuilder").and_then(Value::as_str) != Some("No"))
         .map(|(api, v)| {
-            let traits = v
+            let traits: Vec<String> = v
                 .get("traits")
                 .and_then(Value::as_array)
-                .map(|t| {
-                    t.iter()
-                        .map(|t| str_field(t, "apiName"))
-                        .filter(|n| !n.is_empty())
-                        .collect()
-                })
+                .map(|t| t.iter().map(|t| str_field(t, "apiName")).filter(|n| !n.is_empty()).collect())
                 .unwrap_or_default();
-            let icon = [
-                str_field(v, "tileIcon_url"),
-                str_field(v, "squareIcon_url"),
-                str_field(v, "icon_url"),
-            ]
-            .into_iter()
-            .find(|s| !s.is_empty())
-            .unwrap_or_default();
-            let unit = Unit {
-                api: api.clone(),
-                name: str_field(v, "name"),
-                cost: str_field(v, "cost").parse().unwrap_or(0),
-                icon: abs(&icon),
-                traits,
+            let icon = [str_field(v, "tileIcon_url"), str_field(v, "squareIcon_url"), str_field(v, "icon_url")].into_iter().find(|s| !s.is_empty()).unwrap_or_default();
+            let role = crate::units::role_name(&str_field(v, "character_role_apiName"));
+            let ability = v.get("abilities").and_then(Value::as_array).and_then(|a| a.iter().find(|x| str_field(x, "variant") == "default").or_else(|| a.first())).map(|a| Ability {
+                name: str_field(a, "name"),
+                text: plain_text(&str_field(a, "desc_parsed")),
+                icon: abs(&str_field(a, "icon_url")),
+            });
+            let unlock = v.get("unlock_conditions").filter(|u| u.is_object()).map(|u| {
+                let list = |key: &str| u.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+                Unlock {
+                    level: str_field(u, "required_level").parse().ok(),
+                    text: list("description_parsed").iter().filter_map(Value::as_str).map(plain_text).filter(|t| !t.is_empty()).collect(),
+                    units: list("associated_champions").iter().map(|c| (str_field(c, "apiName"), str_field(c, "required_star_level").parse().unwrap_or(0))).filter(|(a, _)| !a.is_empty()).collect(),
+                    items: list("associated_items").iter().map(|c| str_field(c, "apiName")).filter(|a| !a.is_empty()).collect(),
+                    traits: list("associated_traits").iter().map(|c| str_field(c, "apiName")).filter(|a| !a.is_empty()).collect(),
+                }
+            });
+            let stats = UnitStats {
+                hp: num_field(v, "hp"),
+                mana: num_field(v, "mana"),
+                initial_mana: num_field(v, "initialMana"),
+                damage: num_field(v, "damage"),
+                attack_speed: num_field(v, "attackSpeed"),
+                range: num_field(v, "range"),
+                armor: num_field(v, "armor"),
+                magic_resist: num_field(v, "magicResist"),
+                crit_chance: num_field(v, "critChance"),
             };
+            let profile = (!role.is_empty()).then(|| crate::units::classify(&role, ability.as_ref().map_or("", |a| a.text.as_str())));
+            let unit = Unit { api: api.clone(), name: str_field(v, "name"), cost: str_field(v, "cost").parse().unwrap_or(0), icon: abs(&icon), traits, role, stats, ability, unlock, profile };
             (api.clone(), unit)
         })
         .collect()
@@ -755,6 +807,23 @@ Object.assign(window.compositionDataGlobal,{"1":{"ID":1,"name":"A"}});
             (4, "https://tftflow.com/v.png")
         );
         assert_eq!(u["DA_Vayne19"].traits, vec!["DA_DemonVision19", "DA_Trickshot19"]);
+        let v: Value = serde_json::from_str(
+            r#"{"DA_Vayne19":{"name":"Vayne","cost":"4","hp":"750","mana":"60","initialMana":0,"damage":"60","attackSpeed":"0.75","range":"4","armor":"25","magicResist":"25","critChance":"0.25",
+              "character_role_apiName":"DA_Role_AttackMarksman",
+              "abilities":[{"variant":"default","name":"Darkest Hour","desc_parsed":"<span class=\"bright\">Active:</span> enhance the next 3 attacks to deal <span>175 (<img alt=\"icon_ad Icon\">)</span> damage.<br>Passive: tumble.","icon_url":"/a.png"}],
+              "unlock_conditions":{"required_level":"7","description_parsed":["5 unique star levels of <img alt=\"icon_demonvision Icon\"> Rock."],"associated_champions":[{"apiName":"DA_Alune19","required_star_level":"2"}],"associated_items":[],"associated_traits":[{"apiName":"DA_DemonVision19"}]}}}"#,
+        )
+        .unwrap();
+        let vayne = &parse_units(&v)["DA_Vayne19"];
+        assert_eq!(vayne.role, "Attack Marksman");
+        assert_eq!((vayne.stats.hp, vayne.stats.mana, vayne.stats.attack_speed), (750.0, 60.0, 0.75));
+        let ab = vayne.ability.as_ref().unwrap();
+        assert_eq!(ab.text, "Active: enhance the next 3 attacks to deal 175 (AD) damage.\nPassive: tumble.");
+        let un = vayne.unlock.as_ref().unwrap();
+        assert_eq!((un.level, un.text[0].as_str()), (Some(7), "5 unique star levels of Rock."));
+        assert_eq!(un.units, vec![("DA_Alune19".to_string(), 2)]);
+        let p = vayne.profile.as_ref().unwrap();
+        assert_eq!(p.damage, Some(crate::units::Damage::Consistent));
         let items: Value = serde_json::from_str(
             r#"{"DA_Deathblade":{"name":"Deathblade","icon_url":"/d.png","recipe":[{"apiName":"DA_Component_BFSword"},{"apiName":"DA_Component_BFSword"}]},
                 "DA_Component_BFSword":{"name":"B.F. Sword","recipe":[]}}"#,

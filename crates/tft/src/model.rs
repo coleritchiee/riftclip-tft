@@ -211,13 +211,59 @@ pub struct Comp {
     pub traits: Vec<(String, u32)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Unit {
     pub api: String,
     pub name: String,
     pub cost: u8,
     pub icon: String,
     /// Trait API names.
+    pub traits: Vec<String>,
+    /// Readable role, e.g. "Attack Marksman".
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub stats: UnitStats,
+    #[serde(default)]
+    pub ability: Option<Ability>,
+    /// How to unlock it, for units that must be unlocked.
+    #[serde(default)]
+    pub unlock: Option<Unlock>,
+    /// What kind of unit it is (see `units`).
+    #[serde(default)]
+    pub profile: Option<crate::units::Profile>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UnitStats {
+    pub hp: f64,
+    pub mana: f64,
+    pub initial_mana: f64,
+    pub damage: f64,
+    pub attack_speed: f64,
+    pub range: f64,
+    pub armor: f64,
+    pub magic_resist: f64,
+    pub crit_chance: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ability {
+    pub name: String,
+    /// Plain text, with stat icons written as their short names (AD, AP, ...).
+    pub text: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Unlock {
+    /// Player level needed, if any.
+    pub level: Option<u32>,
+    /// The conditions, as plain text.
+    pub text: Vec<String>,
+    /// Units (and star level), items and traits the conditions name.
+    pub units: Vec<(String, u32)>,
+    pub items: Vec<String>,
     pub traits: Vec<String>,
 }
 

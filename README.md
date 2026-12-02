@@ -114,6 +114,28 @@ instant replays. Marks on its timeline come from you:
   with named saves to switch between (`tftflow/shop_tags.json`). The in-game highlight itself is
   not built yet.
 
+- **History:** your TFT games from Riot's TFT match API (as tactics.tools gets them), with
+  your own API key from developer.riotgames.com, your Riot ID and server (Settings > Teamfight
+  Tactics): average place, top 4 and wins overall and by the comp each game was closest to, each
+  game's board, items and augments, and its recording. Synced after each game; any player can be
+  looked up by Riot ID.
+- **Explorer:** boards collected with your key (every player of your matches, or of the
+  Challenger/Grandmaster/Master ladder of your server), filtered by units (stars, items),
+  items, traits, augments, level and patch, each included or excluded, and broken down by unit,
+  item, trait, augment or the items on a unit, with frequency, average place and **delta**
+  (average place minus the filtered boards'; negative is better). Kept in `tftflow/explorer.json`.
+
+Hovering any unit shows its card: cost, role, traits, stats, ability, how to unlock it (for
+unlockable units, which every unit picker includes), the comps using it and its best items, and
+its category: a **healing** or **shielding** tank, or a carry dealing **consistent**, **burst** or
+**damage-over-time** damage to a **single target** or an **area**, read from its role and ability
+(the card says which words decided it).
+
+**Shop frames** (Settings > Teamfight Tactics, off by default): while a TFT game runs, Riftclip
+reads the five shop cards' names off the screen with Windows' text recognition (only the screen,
+never the game) and the overlay frames the cards holding a unit tagged in Shop tags. Line the
+cards up with the outline option or `riftclip-overlay.exe --demo-shop`.
+
 Packages and feeders can be renamed, edited, removed (and restored) or added in the window; the
 changes are kept in `tftflow/packages.json` in the data folder (editable by hand too) and survive
 refreshes. **New game** clears your picks. Comps are downloaded at most once a day into the data

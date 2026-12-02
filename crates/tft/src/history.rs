@@ -311,7 +311,7 @@ mod tests {
     }
 
     fn data() -> Dataset {
-        let unit = |api: &str, name: &str| (api.to_string(), Unit { api: api.into(), name: name.into(), cost: 2, icon: String::new(), traits: vec![] });
+        let unit = |api: &str, name: &str| (api.to_string(), Unit { api: api.into(), name: name.into(), cost: 2, ..Default::default() });
         let item = |api: &str, name: &str| (api.to_string(), Item { api: api.into(), name: name.into(), icon: String::new(), recipe: vec![] });
         Dataset {
             units: [unit("DA_Vayne19", "Vayne"), unit("DA_Zac19", "Zac"), unit("DA_Gnar19", "Gnar"), unit("DA_Draven19", "Draven"), unit("DA_Olaf19", "Olaf")].into_iter().collect(),

@@ -129,7 +129,9 @@ function traitIco(api, cls) {
 }
 function unitIco(api, cls) {
   const u = unitOf(api);
-  return h("span", { class: "tft-unit cost" + (u ? u.cost : 0) + " " + (cls || ""), title: u ? `${u.name} (${u.cost})` : api }, tftImg(u && u.icon, u ? u.name : api));
+  const el = h("span", { class: "tft-unit cost" + (u ? u.cost : 0) + " " + (cls || "") }, tftImg(u && u.icon, ""), u && u.unlock ? h("span", { class: "lock", title: "Unlockable" }, "🔒") : null);
+  el.dataset.unit = api;
+  return el;
 }
 /** A unit with its name under it. */
 function unitTile(api, extra) {
@@ -257,10 +259,9 @@ function searchPicker(title, list, options, queryKey, iconOf, nameOf, hint) {
     }, iconOf(a), nameOf(a), h("span", { class: "x" }, "×")))) : null);
 }
 
-/** Units used by any comp, cheapest first. */
+/** Every unit you can field, unlockable ones included, cheapest first. */
 function usedUnits() {
-  const used = new Set(lines.data.comps.flatMap((c) => [...c.units, ...c.board]));
-  const units = Object.values(lines.data.units).filter((u) => used.has(u.api) && u.cost >= 1 && u.cost <= 6);
+  const units = Object.values(lines.data.units).filter((u) => u.cost >= 1 && u.cost <= 7);
   units.sort((a, b) => a.cost - b.cost || a.name.localeCompare(b.name));
   return units;
 }
@@ -274,7 +275,7 @@ function unitGrid(selected, toggle, query) {
   return h("div", { class: "tft-unitrows" }, costs.map((cost) => h("div", { class: "row" },
     h("span", { class: "cost c" + cost }, cost),
     h("div", { class: "tft-units" }, units.filter((u) => u.cost === cost).map((u) => h("button", {
-      class: "tft-u" + (selected.has(u.api) ? " on" : ""), title: `${u.name} · ${u.traits.map(traitName).join(", ")}`,
+      class: "tft-u" + (selected.has(u.api) ? " on" : ""),
       onclick: () => toggle(u.api),
     }, unitIco(u.api), h("span", { class: "nm" }, u.name)))))));
 }
@@ -1095,6 +1096,85 @@ function explorerView() {
               h("td", { class: "num" }, pct(r.top4)),
               h("td", { class: "num" }, pct(r.win))))))));
 }
+
+// ---------------------------------------------------------------- unit cards
+
+const PROFILE_NAMES = {
+  tank: "Tank", carry: "Carry", healing: "Healing", shielding: "Shielding",
+  consistent: "Consistent DPS", burst: "Burst", damage_over_time: "Damage over time", single: "Single target", area: "AoE",
+};
+
+function profileChips(p) {
+  if (!p) return null;
+  const parts = p.kind === "tank" ? [p.kind, p.sustain] : [p.kind, p.damage, p.targets];
+  return h("span", { class: "tft-profile" }, parts.filter(Boolean).map((k) => h("span", { class: "pc " + k }, PROFILE_NAMES[k] || k)),
+    p.damage_type ? h("span", { class: "pc dmg" }, p.damage_type) : null);
+}
+
+/** Everything about a unit, shown on hover. */
+function unitCard(api) {
+  const u = unitOf(api);
+  if (!u) return null;
+  const st = u.stats || {};
+  const comps = lines.data.comps.filter((c) => c.board.includes(api) || c.board_slots.some((x) => x.unit === api) || c.units.includes(api));
+  const carryIn = lines.data.comps.filter((c) => c.carries.some((x) => x.unit === api));
+  const bis = carryIn.map((c) => c.carries.find((x) => x.unit === api).builds[0]).find(Boolean);
+  const pkgs = lines.analysis ? lines.analysis.packages.filter((p) => p.units.includes(api)).length : 0;
+  const stat = (label, v) => h("span", { class: "st" }, h("span", { class: "dim" }, label), h("b", { class: "num" }, v));
+  const fmt = (n, d) => (n ? Number(n).toFixed(d || 0) : "–");
+  const un = u.unlock;
+  return h("div", { class: "tft-card" },
+    h("div", { class: "top" },
+      h("span", { class: "big tft-unit cost" + u.cost }, tftImg(u.icon, u.name)),
+      h("div", {},
+        h("div", { class: "nm" }, u.name, h("span", { class: "cost c" + u.cost }, u.cost), un ? h("span", { class: "lockt" }, "🔒 unlockable") : null),
+        h("div", { class: "dim small" }, u.role || ""),
+        profileChips(u.profile))),
+    u.traits.length ? h("div", { class: "tft-traits" }, u.traits.map((t) => h("span", { class: "tft-trait" }, traitIco(t, "sm"), traitName(t)))) : null,
+    h("div", { class: "stats" },
+      stat("HP", fmt(st.hp)), stat("Mana", st.mana ? `${fmt(st.initial_mana)}/${fmt(st.mana)}` : "–"), stat("AD", fmt(st.damage)), stat("AS", fmt(st.attack_speed, 2)),
+      stat("Range", fmt(st.range)), stat("Armor", fmt(st.armor)), stat("MR", fmt(st.magic_resist)), stat("Crit", st.crit_chance ? `${Math.round(st.crit_chance * 100)}%` : "–")),
+    u.ability ? h("div", { class: "ability" }, h("div", { class: "an" }, tftImg(u.ability.icon, "", "sm"), h("b", {}, u.ability.name)), h("div", { class: "at" }, u.ability.text)) : null,
+    un ? h("div", { class: "unlock" },
+      h("b", {}, "🔒 Unlock", un.level ? ` (level ${un.level}+)` : ""),
+      un.text.map((t) => h("div", {}, t)),
+      un.units.length || un.items.length || un.traits.length ? h("div", { class: "tft-held" },
+        // tftflow counts star levels from 0 ("1" is a 2-star unit).
+        un.units.map(([a, s]) => h("span", { class: "tft-chip static" }, unitIco(a, "sm"), unitName(a), s ? ` ${"★".repeat(Math.min(s + 1, 4))}` : "")),
+        un.items.map((a) => h("span", { class: "tft-chip static" }, itemIco(a, "sm"), itemName(a))),
+        un.traits.map((a) => h("span", { class: "tft-chip static" }, traitIco(a, "sm"), traitName(a)))) : null) : null,
+    h("div", { class: "uses" },
+      h("div", {}, h("span", { class: "dim" }, "In "), h("b", {}, comps.length), h("span", { class: "dim" }, ` comp${comps.length === 1 ? "" : "s"}`),
+        carryIn.length ? [h("span", { class: "dim" }, " · carry in "), h("b", {}, carryIn.length)] : null,
+        pkgs ? [h("span", { class: "dim" }, " · in "), h("b", {}, pkgs), h("span", { class: "dim" }, ` package${pkgs === 1 ? "" : "s"}`)] : null),
+      comps.length ? h("div", { class: "dim small" }, comps.slice(0, 4).map((c) => c.name).join(" · ") + (comps.length > 4 ? " …" : "")) : null,
+      bis ? h("div", { class: "bis" }, h("span", { class: "dim small" }, "Best items"), bis.slots.map((sl) => h("span", { class: "slot" + (sl.length > 1 ? " flex" : "") }, sl.map((i) => itemIco(i, "sm"))))) : null),
+    u.profile && u.profile.why && u.profile.why.length ? h("div", { class: "why dim small" }, `Category read from its role and ability (“${u.profile.why.join("”, “")}”).`) : null);
+}
+
+/** Show a unit's card when the mouse is over any unit icon. */
+(() => {
+  let card = null, current = null;
+  const hide = () => { if (card) card.remove(); card = null; current = null; };
+  document.addEventListener("mouseover", (e) => {
+    const el = e.target.closest && e.target.closest("[data-unit]");
+    if (!el || !lines.data || !document.getElementById("lines") || !document.getElementById("lines").contains(el)) { if (!el) hide(); return; }
+    if (current === el) return;
+    hide();
+    current = el;
+    card = unitCard(el.dataset.unit);
+    if (!card) return;
+    document.body.append(card);
+    const r = el.getBoundingClientRect(), c = card.getBoundingClientRect();
+    let x = r.right + 10, y = r.top - 10;
+    if (x + c.width > window.innerWidth - 8) x = r.left - c.width - 10;
+    if (x < 8) x = 8;
+    if (y + c.height > window.innerHeight - 8) y = window.innerHeight - c.height - 8;
+    card.style.left = `${Math.max(8, x)}px`;
+    card.style.top = `${Math.max(8, y)}px`;
+  });
+  document.addEventListener("scroll", hide, true);
+})();
 
 // ---------------------------------------------------------------- page
 
