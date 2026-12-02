@@ -291,6 +291,11 @@ pub fn summarize(game: &[Observation], data: &Dataset, analysis: Option<&Analysi
     }
 }
 
+/// The Riot match ids whose early game has already been read from a VOD.
+pub fn watched(store: &Store) -> std::collections::BTreeSet<String> {
+    store.vods.iter().flat_map(|r| r.games.iter().filter_map(|g| g.match_id.clone())).collect()
+}
+
 /// Fill in each VOD game's Riot match: the player's game that started within
 /// a few minutes of where the VOD shows it starting. Its placement is kept,
 /// and its real final board decides the comp.
@@ -347,6 +352,10 @@ pub fn opener_stats(records: &[VodRecord], data: &Dataset) -> Vec<OpenerRow> {
     let mut rows: BTreeMap<String, (OpenerRow, BTreeMap<Option<u64>, Vec<u32>>, BTreeMap<Option<u64>, u32>, Vec<u32>)> = BTreeMap::new();
     for r in records {
         for g in &r.games {
+            // A game whose early boards could not be read.
+            if g.opener.is_none() && g.opener_traits.is_empty() {
+                continue;
+            }
             let key = opener_key(g, data);
             let e = rows.entry(key.clone()).or_insert_with(|| (OpenerRow { opener: key, traits: g.opener_traits.clone(), ..Default::default() }, BTreeMap::new(), BTreeMap::new(), Vec::new()));
             e.0.games += 1;

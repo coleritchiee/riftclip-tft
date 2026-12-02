@@ -1361,6 +1361,20 @@ if (tauri.event) tauri.event.listen("tft-streamers-sync", (e) => {
   else if (lines.view === "streamers") renderLines();
 }).catch(() => {});
 
+if (tauri.event) tauri.event.listen("tft-watch", (e) => {
+  const p = e.payload;
+  if (p.error) st.syncErrors = { ...(st.syncErrors || {}), [p.player || "Watching"]: p.error };
+  if (p.finished) {
+    st.watch = null;
+    if (p.error) fail(p.error); else toast(`Read ${p.openers} opener${p.openers === 1 ? "" : "s"} from VODs.`);
+    loadStreamers();
+  } else { st.watch = p; if (lines.view === "streamers") renderLines(); if (p.frame === 0) loadStreamers(); }
+}).catch(() => {});
+
+async function watchVods(riotId) {
+  try { await invoke("tft_streamers_watch", { riotId: riotId || null }); st.watch = { game: 0, games: 0, player: riotId || "", frame: 0, frames: 0 }; renderLines(); } catch (e) { fail(e); }
+}
+
 async function syncAll() {
   try { await invoke("tft_streamers_sync_all"); st.sync = { done: 0, total: (st.view && st.view.players.length) || 0, player: "" }; renderLines(); } catch (e) { fail(e); }
 }
@@ -1437,10 +1451,16 @@ function streamersView() {
     h("h3", {}, "Tracked players", h("span", { class: "r dim" }, "their games from Riot's API (your key); every board also goes into the Explorer")),
     h("div", { class: "tft-entries-bar tft-sync-bar" },
       h("button", { class: "primary", disabled: syncing, onclick: syncAll }, syncing ? (st.sync && st.sync.total ? `Fetching ${st.sync.done}/${st.sync.total}…` : "Fetching…") : "Sync all"),
+      st.watch || v.analyzing ? h("button", { onclick: () => invoke("tft_vod_stop").catch(fail) }, "Stop watching")
+        : h("button", { class: "primary", disabled: syncing, title: "Read the openers of tracked streamers' recent games from their Twitch VODs", onclick: () => watchVods(null) }, "Watch VODs for openers"),
       h("button", { class: "ghost", onclick: addTop }, "Add top streamers"),
-      h("label", { class: "check" }, h("input", { type: "checkbox", checked: auto, onchange: (e) => setAutosync(e.target.checked) }), "Keep collecting (every 3 h while Riftclip runs)"),
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: auto, onchange: (e) => setAutosync(e.target.checked) }), "Keep collecting: new games and their openers, every 3 h while Riftclip runs"),
       h("span", { class: "dim small" }, v.synced_at ? `Last fetched ${ago(v.synced_at)}` : "Not fetched yet"),
-      state.settings && !state.settings.riot_api_key ? h("span", { class: "warn small" }, "Set your Riot API key in Settings first.") : null),
+      state.settings && !state.settings.riot_api_key ? h("span", { class: "warn small" }, "Set your Riot API key in Settings first.") : null,
+      state.settings && state.settings.riot_api_key && !(state.settings.tft_stream_tool && state.settings.twitch_client_id) ? h("span", { class: "warn small" }, "To watch VODs: Twitch client id and secret, and yt-dlp or streamlink, in Settings.") : null),
+    st.watch ? h("div", { class: "tft-progress" }, h("div", { class: "bar", style: `width:${st.watch.games ? Math.round(((st.watch.game + (st.watch.frames ? st.watch.frame / st.watch.frames : 0)) / st.watch.games) * 100) : 3}%` }),
+      h("span", { class: "dim small" }, st.watch.games ? `Game ${st.watch.game + 1} of ${st.watch.games}${st.watch.player ? ` · ${st.watch.player}` : ""} · frame ${st.watch.frame}/${st.watch.frames} · ${st.watch.openers || 0} openers so far` : "Finding games in VODs…")) : null,
+    errs.Watching ? h("p", { class: "warn small" }, errs.Watching) : null,
     v.players.length ? h("table", { class: "tft-table" },
       h("thead", {}, h("tr", {}, h("th", {}, "Player"), h("th", {}, "Twitch"), h("th", {}, "Games"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Plays most"), h("th", {}, ""))),
       h("tbody", {}, v.players.map((p) => h("tr", {},
@@ -1454,6 +1474,7 @@ function streamersView() {
         h("td", {}, h("span", { class: "tft-held" }, p.stats.by_comp.filter(([c]) => c !== null && comp(c)).slice(0, 3).map(([c, sm]) => compChip(c, `×${sm.games}`)))),
         h("td", { class: "acts" },
           h("button", { class: "ghost", disabled: !!st.busy, onclick: () => syncPlayer(p.tracked.riot_id) }, st.busy === p.tracked.riot_id ? "…" : "Sync"),
+          p.tracked.twitch ? h("button", { class: "ghost", disabled: !!st.busy || !!st.watch, title: "Read this player's openers from their VODs", onclick: () => watchVods(p.tracked.riot_id) }, "Watch") : null,
           p.tracked.twitch ? h("button", { class: "ghost", disabled: !!st.busy, onclick: () => twitchVods(p.tracked.riot_id) }, "VODs") : null,
           h("button", { class: "ghost danger", onclick: () => setTracked(tracked.filter((t) => t.riot_id !== p.tracked.riot_id)) }, "Remove")))))) : h("p", { class: "dim" }, "No players yet: add top streamers, or players by Riot ID."),
     h("div", { class: "tft-entries-bar" },
@@ -1475,16 +1496,21 @@ function streamersView() {
       h("span", { class: "tft-held" }, vod.games.map(([, at], i) => h("button", { class: "ghost", onclick: () => invoke("open_opgg", { url: `${vod.url}?t=${Math.floor(at / 3600)}h${Math.floor(at / 60) % 60}m${Math.floor(at % 60)}s` }).catch(fail) }, icon("play"), `Game ${i + 1} at ${hms(at)}`))),
       h("button", { class: "ghost", onclick: () => { f.player = st.twitch.player; f.started = localInput(vod.started_at); saveForm(); renderLines(); } }, "Use for analysis"))) : h("p", { class: "dim" }, "No past broadcasts.")) : null;
 
+  const sortBy = st.openerSort || "strong";
+  // Strongest: average placement, pulled toward 4.5 when there are few games.
+  const score = (o) => o.avg_placement === null || o.avg_placement === undefined ? 9 : (o.avg_placement * o.games + 4.5 * 2) / (o.games + 2);
+  const openers = [...v.openers].sort(sortBy === "strong" ? (a, b) => score(a) - score(b) : (a, b) => b.games - a.games);
   const openersCard = h("div", { class: "card tft-sec" },
     h("h3", {}, "Openers and what they became", h("span", { class: "r dim" }, `${v.vods.reduce((n, r) => n + r.games.length, 0)} games read from ${v.vods.length} video${v.vods.length === 1 ? "" : "s"}`)),
+    h("div", { class: "seg small-seg" }, [["strong", "Strongest"], ["played", "Most played"]].map(([k, l]) => h("button", { class: sortBy === k ? "active" : "", onclick: () => { st.openerSort = k; renderLines(); } }, l))),
     v.openers.length ? h("table", { class: "tft-table" },
       h("thead", {}, h("tr", {}, h("th", {}, "Opener (stage 2)"), h("th", {}, "Games"), h("th", {}, "Players"), h("th", {}, "Avg place"), h("th", {}, "Played into"))),
-      h("tbody", {}, v.openers.map((o) => h("tr", {},
+      h("tbody", {}, openers.map((o) => h("tr", {},
         h("td", {}, h("b", {}, o.opener), h("div", {}, traitList2(o.traits))),
         h("td", { class: "num" }, o.games),
         h("td", { class: "dim small" }, o.players.join(", ") || "–"),
         h("td", { class: "num" }, o.avg_placement !== null && o.avg_placement !== undefined ? o.avg_placement.toFixed(2) : "–"),
-        h("td", {}, h("span", { class: "tft-held" }, o.into.map(([c, n, avgp]) => c !== null && comp(c) ? compChip(c, `×${n}${avgp ? ` · ${avgp.toFixed(1)}` : ""}`) : h("span", { class: "tft-chip static dim" }, `other ×${n}`)))))))) : h("p", { class: "dim" }, "Analyse a video below to see openers here."));
+        h("td", {}, h("span", { class: "tft-held" }, o.into.map(([c, n, avgp]) => c !== null && comp(c) ? compChip(c, `×${n}${avgp ? ` · ${avgp.toFixed(1)}` : ""}`) : h("span", { class: "tft-chip static dim" }, `other ×${n}`)))))))) : h("p", { class: "dim" }, "Press Watch VODs for openers (or read a video below) to see openers here."));
 
   const analyzeCard = h("div", { class: "card tft-sec" },
     h("h3", {}, "Read a video", h("span", { class: "r dim" }, "a VOD you saved, or one of your recordings")),

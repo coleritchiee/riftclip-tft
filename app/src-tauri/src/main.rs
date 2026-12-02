@@ -583,6 +583,7 @@ fn main() {
             commands::tft_twitch_vods,
             commands::tft_streamers_sync_all,
             commands::tft_streamers_add_top,
+            commands::tft_streamers_watch,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -674,6 +675,10 @@ fn main() {
                         let s = current_settings(&app.state::<AppState>());
                         if s.tft_streamers_autosync && !s.riot_api_key.trim().is_empty() {
                             commands::sync_all(&app);
+                            // Then read the openers of the new games from their VODs.
+                            if !s.tft_stream_tool.trim().is_empty() && !s.twitch_client_id.trim().is_empty() {
+                                let _ = commands::watch_all(&app, None);
+                            }
                         }
                         std::thread::sleep(std::time::Duration::from_secs(3 * 3600));
                     }

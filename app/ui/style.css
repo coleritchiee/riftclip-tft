@@ -807,3 +807,4 @@ button.util { padding: 1px 6px; }
 .tft-sync-bar label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
 .tft-sync-bar label.check input { width: auto; }
 .warn { color: #f0b429; }
+.small-seg { margin-bottom: 10px; width: fit-content; }

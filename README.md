@@ -127,16 +127,21 @@ instant replays. Marks on its timeline come from you:
 
 - **Units:** every unit's category (below), changeable; changes apply everywhere and are kept with
   the package edits.
-- **Streamers:** track top players by Riot ID (and Twitch channel). Their games come from Riot's
-  API (every board of those matches also goes into the Explorer). **Read a video** (a VOD you
-  saved, or one of your own TFT recordings): Riftclip samples it every few seconds with ffmpeg,
-  reads the stage and the trait panel with Windows' text recognition, splits it into games and
-  works out each game's opener (the fullest stage-2 board, matched to tftflow's openers), what it
-  was in stage 3 and what it ended as, with the placement from the player's Riot match when the
-  video's start time is known. **Openers and what they became** sums it up across videos. With
-  your own Twitch application (Settings), a player's VODs are listed with their games placed in
-  them, to open at a game or to fill in a video's start; Twitch's API lists VODs but does not
-  hand out the video, so videos are read from files you provide. Kept in `tftflow/streamers.json`.
+- **Streamers:** track top players by Riot ID (and Twitch channel). **Add top streamers** tracks
+  Dishsoap, k3soju, Wasianiverson, Robinsongz, Setsuko, Kurumx and Milk by name; a player added
+  without a tag gets it on the first sync (the usual tags are tried, and the account on the
+  server's Master+ ladder is taken). Their games come from Riot's API (60 the first time, then
+  new ones; every board also goes into the Explorer). **Watch VODs for openers** finds each of
+  those games in the streamer's Twitch VODs (Twitch's official API, your own application) and
+  reads its early game straight from the stream: yt-dlp or streamlink (installed by you, set in
+  Settings) gives the video's address, and ffmpeg grabs one frame every 20 s from about stage
+  1-4 until 3-2, so the broadcast is never downloaded. Each frame's stage and trait panel are read
+  with Windows' text recognition; the fullest stage-2 board is the opener (matched to tftflow's
+  openers and packages), kept with the game's placement and final comp from Riot. **Keep
+  collecting** does all of this every three hours while Riftclip runs. **Openers and what they
+  became** ranks openers by placement (Strongest, pulled toward 4.5 with few games) or by how
+  often they are played, with what they turned into. **Read a video** does the same for a file
+  (a saved VOD or your own TFT recording). Kept in `tftflow/streamers.json`.
 
 Hovering any unit shows its card: cost, role, traits, stats, ability, how to unlock it (for
 unlockable units, which every unit picker includes), the comps using it and its best items, and

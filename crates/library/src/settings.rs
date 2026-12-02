@@ -187,6 +187,9 @@ pub struct AppSettings {
     pub tft_vod_traits: [f32; 4],
     /// Fetch tracked players' new games every few hours while Riftclip runs.
     pub tft_streamers_autosync: bool,
+    /// yt-dlp or streamlink (installed by the player), which gives ffmpeg
+    /// the address of a Twitch VOD so moments of it can be read.
+    pub tft_stream_tool: String,
 }
 
 /// Where TFT's shop is, as fractions of the screen: the first card's left
@@ -239,6 +242,7 @@ impl Default for AppSettings {
             tft_vod_stage: [0.36, 0.0, 0.14, 0.045],
             tft_vod_traits: [0.0, 0.17, 0.15, 0.6],
             tft_streamers_autosync: true,
+            tft_stream_tool: String::new(),
         }
     }
 }

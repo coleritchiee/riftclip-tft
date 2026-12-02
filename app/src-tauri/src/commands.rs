@@ -1287,6 +1287,158 @@ pub fn tft_streamers_sync_all(app: AppHandle, state: State<AppState>) -> Result<
     Ok(())
 }
 
+#[derive(Clone, Serialize)]
+pub struct WatchProgress {
+    /// Games read so far and how many will be.
+    pub game: usize,
+    pub games: usize,
+    pub player: String,
+    /// Frames of the current game.
+    pub frame: usize,
+    pub frames: usize,
+    pub openers: usize,
+    pub error: Option<String>,
+    pub finished: bool,
+}
+
+/// At most this many games are read in one go (the newest first).
+const WATCH_MAX: usize = 25;
+
+/// Watch tracked streamers' Twitch VODs for their openers: for each of their
+/// Riot games that a VOD covers and that has not been read yet, read the
+/// early game (stage and traits every 20 s, from about stage 1-4 until 3-2)
+/// straight from the stream, and keep the opener with the game's placement.
+/// Progress goes out as `tft-watch`. `only` limits it to one player.
+pub fn watch_all(app: &AppHandle, only: Option<String>) -> Result<usize, String> {
+    use std::sync::atomic::Ordering;
+    let state = app.state::<AppState>();
+    let settings = crate::current_settings(&state);
+    let tool = settings.tft_stream_tool.trim().trim_matches('"').to_string();
+    if tool.is_empty() {
+        return Err("Choose yt-dlp or streamlink in Settings > Teamfight Tactics to watch VODs.".into());
+    }
+    let ffmpeg = Ffmpeg::locate(settings.ffmpeg_path.as_deref());
+    if !ffmpeg.is_available() {
+        return Err("ffmpeg was not found (Settings > Hotkey and tools).".into());
+    }
+    let data = tft_dataset(&state).ok_or("Open TFT lines once so the comps are loaded.")?;
+    let twitch = tft::twitch::Twitch::new(&settings.twitch_client_id, &settings.twitch_client_secret)?;
+    if state.tft_vod_running.swap(true, Ordering::SeqCst) {
+        return Err("A video is already being read.".into());
+    }
+    state.tft_vod_stop.store(false, Ordering::SeqCst);
+    let send = |p: WatchProgress| {
+        let _ = app.emit("tft-watch", p);
+    };
+    let result = (|| -> Result<usize, String> {
+        let mut ocr = FrameOcr(recorder::screen_text::ScreenText::new().map_err(|e| format!("text recognition is not available: {e}"))?);
+        let r = |a: [f32; 4]| (a[0], a[1], a[2], a[3]);
+        let layout = tft::vod::VodLayout { stage: r(settings.tft_vod_stage), traits: r(settings.tft_vod_traits) };
+        let analysis = tft::packages::analyze(&data, &read_tft_edits(&state));
+        // What to read: (player, VOD, Riot game, seconds into the VOD).
+        let store = read_streamers(&state);
+        let done = tft::streamers::watched(&store);
+        let mut todo = Vec::new();
+        for t in store.tracked.iter().filter(|t| !t.twitch.trim().is_empty() && only.as_ref().is_none_or(|o| *o == t.riot_id)) {
+            let games = store.games.get(&t.riot_id).cloned().unwrap_or_default();
+            if games.is_empty() {
+                continue;
+            }
+            let mut vods = match twitch.vods(&t.twitch) {
+                Ok(v) => v,
+                Err(e) => {
+                    send(WatchProgress { game: 0, games: 0, player: t.riot_id.clone(), frame: 0, frames: 0, openers: 0, error: Some(e), finished: false });
+                    continue;
+                }
+            };
+            tft::twitch::place_games(&mut vods, &games);
+            for v in vods {
+                for (id, at) in &v.games {
+                    if let Some(g) = games.iter().find(|g| &g.id == id).filter(|_| !done.contains(id)) {
+                        todo.push((t.riot_id.clone(), v.clone(), g.clone(), *at));
+                    }
+                }
+            }
+        }
+        todo.sort_by(|a, b| b.2.started_at.cmp(&a.2.started_at));
+        todo.truncate(WATCH_MAX);
+        let total = todo.len();
+        let mut openers = 0;
+        let mut urls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for (i, (player, vod, game, at)) in todo.into_iter().enumerate() {
+            if state.tft_vod_stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let url = match urls.get(&vod.url) {
+                Some(u) => u.clone(),
+                None => {
+                    let u = tft::vod::stream_url(std::path::Path::new(&tool), &vod.url)?;
+                    urls.insert(vod.url.clone(), u.clone());
+                    u
+                }
+            };
+            // The game starts at `at` (plus any stream delay); stage 2-1 is
+            // a few minutes in and 3-2 about a quarter of an hour.
+            let mut last = std::time::Instant::now();
+            let obs = tft::vod::watch_window(ffmpeg.path(), &url, at + 120.0, (at + 18.0 * 60.0).min(vod.duration), 20.0, (3, 2), &layout, &mut ocr, &data, &mut |frame, frames| {
+                if last.elapsed().as_millis() > 400 {
+                    last = std::time::Instant::now();
+                    send(WatchProgress { game: i, games: total, player: player.clone(), frame, frames, openers, error: None, finished: false });
+                }
+                !state.tft_vod_stop.load(Ordering::SeqCst)
+            });
+            let obs = match obs {
+                Ok(o) => o,
+                Err(e) if e == "stopped" => break,
+                Err(e) => {
+                    send(WatchProgress { game: i + 1, games: total, player: player.clone(), frame: 0, frames: 0, openers, error: Some(e), finished: false });
+                    continue;
+                }
+            };
+            let mut g = tft::streamers::summarize(&obs, &data, Some(&analysis));
+            g.placement = Some(game.placement).filter(|p| *p > 0);
+            g.match_id = Some(game.id.clone());
+            if let Some(c) = tft::history::closest_comp(&game, &data) {
+                g.final_comp = Some(c);
+            }
+            if g.opener.is_some() || !g.opener_traits.is_empty() {
+                openers += 1;
+            }
+            // Saved game by game, so a stop keeps what was read.
+            let mut store = read_streamers(&state);
+            let pos = store.vods.iter().position(|r| r.source == vod.url).unwrap_or_else(|| {
+                store.vods.insert(0, tft::streamers::VodRecord { player: player.clone(), source: vod.url.clone(), started_at: Some(vod.started_at), analyzed_at: now_unix(), games: Vec::new() });
+                0
+            });
+            let rec = &mut store.vods[pos];
+            rec.analyzed_at = now_unix();
+            rec.games.push(g);
+            rec.games.sort_by(|a, b| a.start.total_cmp(&b.start));
+            write_streamers(&state, &store)?;
+        }
+        Ok(openers)
+    })();
+    state.tft_vod_running.store(false, Ordering::SeqCst);
+    match &result {
+        Ok(n) => send(WatchProgress { game: 0, games: 0, player: String::new(), frame: 0, frames: 0, openers: *n, error: None, finished: true }),
+        Err(e) => send(WatchProgress { game: 0, games: 0, player: String::new(), frame: 0, frames: 0, openers: 0, error: Some(e.clone()), finished: true }),
+    }
+    result
+}
+
+/// Start watching tracked streamers' VODs (all, or one player) in the
+/// background.
+#[tauri::command]
+pub fn tft_streamers_watch(app: AppHandle, state: State<AppState>, riot_id: Option<String>) -> Result<(), String> {
+    if state.tft_vod_running.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err("A video is already being read.".into());
+    }
+    std::thread::spawn(move || {
+        let _ = watch_all(&app, riot_id);
+    });
+    Ok(())
+}
+
 /// Track the built-in list of top streamers (those not tracked already).
 #[tauri::command]
 pub fn tft_streamers_add_top(state: State<AppState>) -> Result<usize, String> {

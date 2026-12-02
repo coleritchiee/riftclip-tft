@@ -144,10 +144,156 @@ pub fn analyze(ffmpeg: &Path, file: &Path, every: f64, layout: &VodLayout, ocr: 
     Ok(obs)
 }
 
+// ---------------------------------------------------------------- watching streams
+
+/// Twitch VODs are 16:9; frames are grabbed at this size.
+pub const FRAME: (u32, u32) = (1920, 1080);
+
+/// The address of a VOD's video, from the tool the player chose and
+/// installed (yt-dlp or streamlink), so ffmpeg can read moments of it
+/// without downloading the whole broadcast.
+pub fn stream_url(tool: &Path, vod_url: &str) -> Result<String, String> {
+    let name = tool.file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let mut cmd = Command::new(tool);
+    if name.contains("streamlink") {
+        cmd.args(["--stream-url", vod_url, "1080p60,1080p,720p60,720p,best"]);
+    } else {
+        cmd.args(["-g", "-f", "best[height<=1080]/best", vod_url]);
+    }
+    let out = cmd.stdin(Stdio::null()).stderr(Stdio::piped()).output().map_err(|e| format!("could not run {}: {e}", tool.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    match text.lines().map(str::trim).find(|l| l.starts_with("http")) {
+        Some(u) if out.status.success() => Ok(u.to_string()),
+        _ => Err(format!("{} could not open {vod_url}: {}", tool.display(), String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("no stream"))),
+    }
+}
+
+/// One frame of a video (a file or a stream address) at `t` seconds, as
+/// BGRA pixels at `FRAME` size. Only the stretch of video around that moment
+/// is fetched.
+pub fn frame_at(ffmpeg: &Path, input: &str, t: f64) -> Result<Vec<u8>, String> {
+    let (w, h) = FRAME;
+    let out = Command::new(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-ss", &format!("{:.2}", t.max(0.0)), "-i", input, "-frames:v", "1", "-an"])
+        .args(["-vf", &format!("scale={w}:{h},format=bgra"), "-f", "rawvideo", "pipe:1"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("could not run ffmpeg: {e}"))?;
+    let size = (w * h * 4) as usize;
+    if out.stdout.len() < size {
+        return Err(format!("no picture at {t:.0} s: {}", String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("")));
+    }
+    Ok(out.stdout[..size].to_vec())
+}
+
+/// A rectangle (fractions) cut out of a BGRA picture.
+pub fn crop(bgra: &[u8], width: u32, height: u32, rect: Rect) -> (Vec<u8>, u32, u32) {
+    let (x, y, w, h) = rect;
+    let x0 = ((x * width as f32).round() as u32).min(width.saturating_sub(1));
+    let y0 = ((y * height as f32).round() as u32).min(height.saturating_sub(1));
+    let cw = ((w * width as f32).round() as u32).clamp(1, width - x0);
+    let ch = ((h * height as f32).round() as u32).clamp(1, height - y0);
+    let mut out = Vec::with_capacity((cw * ch * 4) as usize);
+    for row in y0..y0 + ch {
+        let start = ((row * width + x0) * 4) as usize;
+        out.extend_from_slice(&bgra[start..start + (cw * 4) as usize]);
+    }
+    (out, cw, ch)
+}
+
+/// Read the early game of one game in a video: a frame every `every`
+/// seconds from `from` to `to` (seconds into the video), stopping once the
+/// game is past `until` (the stage the opener has turned into a board by).
+/// `progress(done, total)` stops it by returning false.
+#[allow(clippy::too_many_arguments)]
+pub fn watch_window(
+    ffmpeg: &Path,
+    input: &str,
+    from: f64,
+    to: f64,
+    every: f64,
+    until: (u8, u8),
+    layout: &VodLayout,
+    ocr: &mut dyn Ocr,
+    data: &Dataset,
+    progress: &mut dyn FnMut(usize, usize) -> bool,
+) -> Result<Vec<Observation>, String> {
+    let every = every.clamp(5.0, 120.0);
+    let total = (((to - from) / every).ceil() as usize).max(1);
+    let (w, h) = FRAME;
+    let mut obs = Vec::new();
+    let mut misses = 0;
+    for i in 0..total {
+        if !progress(i, total) {
+            return Err("stopped".into());
+        }
+        let t = from + i as f64 * every;
+        let frame = match frame_at(ffmpeg, input, t) {
+            Ok(f) => f,
+            Err(e) => {
+                // A few missing pictures are fine; many mean the stream is gone.
+                misses += 1;
+                if misses > 3 {
+                    return Err(e);
+                }
+                continue;
+            }
+        };
+        let (px, cw, ch) = crop(&frame, w, h, layout.stage);
+        let stage = parse_stage(&ocr.text(&px, cw, ch)?);
+        let traits = if stage.is_some() {
+            let (px, cw, ch) = crop(&frame, w, h, layout.traits);
+            parse_traits(&ocr.text(&px, cw, ch)?, data)
+        } else {
+            Vec::new()
+        };
+        obs.push(Observation { t, stage, traits });
+        if stage.is_some_and(|s| s >= until) {
+            break;
+        }
+    }
+    progress(total, total);
+    Ok(obs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Trait;
+
+    #[test]
+    fn crops_cut_the_right_pixels() {
+        // 4x2 picture, each pixel's blue channel is its index.
+        let px: Vec<u8> = (0..8u8).flat_map(|i| [i, 0, 0, 255]).collect();
+        let (c, w, h) = crop(&px, 4, 2, (0.5, 0.5, 0.5, 0.5));
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(c.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), vec![6, 7]);
+        // Off the edge is clipped.
+        let (_, w, h) = crop(&px, 4, 2, (0.75, 0.0, 0.9, 0.9));
+        assert_eq!((w, h), (1, 2));
+    }
+
+    #[test]
+    fn watching_a_window_stops_once_past_the_opener() {
+        if !have_ffmpeg() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let f = video(dir.path());
+        let f = f.to_string_lossy().to_string();
+        let mut data = Dataset::default();
+        data.traits.insert("Penta".into(), Trait { api: "Penta".into(), name: "Pentakill".into(), icon: String::new(), breakpoints: vec![2, 4], styles: vec![], ..Default::default() });
+        // Frames at 2, 7, 12, 17 s: stage, then traits, per frame with a stage.
+        let mut ocr = Script(vec!["1-4", "", "2-1", "2 Pentakill", "nothing", "3-2", "3 Pentakill"], 0);
+        let obs = watch_window(Path::new("ffmpeg"), &f, 2.0, 28.0, 5.0, (3, 2), &VodLayout::default(), &mut ocr, &data, &mut |_, _| true).unwrap();
+        assert_eq!(obs.len(), 4, "{obs:?}");
+        assert_eq!(obs[1].stage, Some((2, 1)));
+        assert_eq!(obs[1].traits, vec![("Penta".to_string(), 2)]);
+        assert_eq!(obs[2].stage, None);
+        assert_eq!((obs[3].t, obs[3].stage), (17.0, Some((3, 2))));
+        assert!(frame_at(Path::new("ffmpeg"), &f, 5.0).unwrap().len() == (FRAME.0 * FRAME.1 * 4) as usize);
+    }
 
     fn have_ffmpeg() -> bool {
         Command::new("ffmpeg").arg("-version").output().is_ok_and(|o| o.status.success())
