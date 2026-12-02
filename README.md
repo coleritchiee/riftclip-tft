@@ -127,6 +127,25 @@ instant replays. Marks on its timeline come from you:
 
 - **Units:** every unit's category (below), changeable; changes apply everywhere and are kept with
   the package edits.
+- **Stage 1: hold these** (on the Lines page): the units to keep on the bench for the
+  components you have. The lines your components point to (by tier and by how well the items
+  fit) vote for the 1- and 2-costs they open with or use early, most of all a unit that would
+  hold an item your components make for that line; strong units for their cost get a little
+  more. **If the next component is** tries each component that could drop and shows who moves
+  up, who drops out and which line would lead.
+- **Top players from boards like yours** (on the Lines page, once you've entered two or more
+  units): tracked players' VOD games whose opener shares your units: what they went into and how
+  it went, when they levelled, and the closest games to watch on Twitch. Lines they went into
+  carry a "pros" badge.
+- **Review:** your games next to tracked players' on the same patch. Your TFT recordings are read
+  after each game (stage, level and trait panel, as for VODs) and matched to your Riot match.
+  **Where you lose placements** lists what stands out across games: levels you reach later than
+  top players do in top-4 games, comps and openers you do worse with than they do, augments that
+  go worse for you or that they never take. Each game shows its opener and what top players got
+  from it, each level against theirs, and your augments against their pick counts. **Sessions**
+  groups games played close together, with your rank (read from Riot's API after each game) and
+  the LP each session won or lost; after three bottom-four games in a row in a session,
+  Riftclip suggests a break.
 - **Streamers:** track top players by Riot ID (and Twitch channel). **Add top streamers** tracks
   Dishsoap, k3soju, Wasianiverson, Robinsongz, Setsuko, Kurumx and Milk by name; a player added
   without a tag gets it on the first sync (the usual tags are tried, and the account on the
@@ -148,7 +167,9 @@ instant replays. Marks on its timeline come from you:
   tracked players** (pick one streamer to see theirs): games and placements, the comps they play
   most, **Leveling cadence** (the average round each level is reached, in top-4 games and the
   rest), **Augments** (Riot's match data: the most picked first, second and third augments with
-  their average placement) and the openers. **Openers and what they
+  their average placement) and the openers. Everything can be limited to one patch, and **What
+  changed** compares the newest patch with the one before: comps, openers and augments played
+  more or less, with their average placement then and now. **Openers and what they
   became** ranks openers by placement (Strongest, pulled toward 4.5 with few games) or by how
   often they are played, with what they turned into. **Read a video** does the same for a file
   (a saved VOD or your own TFT recording). Kept in `tftflow/streamers.json`.

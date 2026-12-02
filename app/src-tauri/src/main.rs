@@ -320,6 +320,7 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                                 Ok(n) if n > 0 => {
                                     log(&state.base_dir, &format!("TFT history: {n} new game(s) from Riot's API"));
                                     let _ = app.emit("tft-history", n);
+                                    commands::after_tft_game(&app);
                                     break;
                                 }
                                 Ok(_) => {}
@@ -584,6 +585,11 @@ fn main() {
             commands::tft_streamers_sync_all,
             commands::tft_streamers_add_top,
             commands::tft_streamers_watch,
+            commands::tft_hold_plan,
+            commands::tft_pro_advice,
+            commands::tft_review,
+            commands::tft_review_read,
+            commands::tft_trends,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -662,6 +668,21 @@ fn main() {
                         }
                         *app.state::<AppState>().update.lock().unwrap() = Some(result);
                         std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+                    }
+                });
+            }
+            // Read the player's own TFT recordings for the review, a little
+            // after start and every ten minutes (one or two at a time).
+            {
+                let app = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(300));
+                    loop {
+                        let n = commands::read_own_recordings(&app.state::<AppState>(), 2);
+                        if n > 0 {
+                            let _ = app.emit("tft-review", n);
+                        }
+                        std::thread::sleep(std::time::Duration::from_secs(600));
                     }
                 });
             }

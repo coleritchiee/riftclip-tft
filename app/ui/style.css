@@ -822,3 +822,43 @@ button.util { padding: 1px 6px; }
 .tft-table td > .tft-units-row { display: flex; margin: 5px 0 3px; }
 .tft-vodgame { flex-wrap: wrap; }
 .tft-vodgame .tft-levels { flex-basis: 100%; margin: 0 0 0 52px; text-align: left; }
+/* stage 1 holds, pro advice */
+.tft-hold-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 6px 0 10px; }
+.tft-hold-u { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--s2); }
+.tft-hold-u.held { outline: 1px solid var(--up); }
+.tft-hold-u .rank { width: 18px; text-align: center; color: var(--dim); font-variant-numeric: tabular-nums; }
+.tft-hold-u .meta { display: flex; flex-direction: column; min-width: 0; }
+.tft-hold-u .meta .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tft-hold-if { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tft-hold-if button.comp { padding: 3px; position: relative; }
+.tft-hold-if button.comp.on { background: var(--s3); outline: 1px solid var(--up); }
+.tft-hold-if button.comp .up { position: absolute; right: -4px; top: -6px; font-size: 10px; }
+.tft-hold-delta { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.tft-hold-mini { margin-bottom: 8px; }
+.tft-pro { display: flex; flex-direction: column; gap: 8px; }
+.tft-pro-levels .lv, .tft-review-game .lv { margin-right: 12px; }
+.tft-pro-ex .ex { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.tft-probadge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: rgba(52, 211, 153, .12); color: var(--up); white-space: nowrap; }
+/* review */
+.tft-tilt { display: flex; align-items: center; gap: 10px; border: 1px solid #f0b429; color: #f0b429; }
+.tft-insights { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.tft-insights li { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.tft-insights .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); width: 64px; flex: none; }
+.tft-review-game { border-top: 1px solid var(--line); }
+.tft-review-game .hd { display: flex; align-items: center; gap: 12px; padding: 8px 4px; cursor: pointer; }
+.tft-review-game .hd .meta { display: flex; flex-direction: column; width: 240px; flex: none; }
+.tft-review-game .hd .tft-held { flex: 1; }
+.tft-review-game .body { padding: 4px 4px 12px 52px; display: flex; flex-direction: column; gap: 6px; }
+.tft-review-game .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.tft-review-game .lbl { width: 70px; flex: none; }
+.tft-places { display: inline-flex; gap: 3px; }
+.tft-places .tft-place { width: 22px; height: 22px; font-size: 11px; }
+.tft-lpwrap { margin: 4px 0 12px; }
+.tft-lpchart { width: 100%; height: 120px; }
+.tft-lpchart polyline { fill: none; stroke: var(--up); stroke-width: 2; }
+.tft-lpchart circle { fill: var(--up); }
+.tft-scope-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tft-trend { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.tft-trend > :first-child { flex: 1; min-width: 0; }
+.tft-trend-sep { margin-top: 8px; }
+@media (max-width: 900px) { .tft-hold-list { grid-template-columns: 1fr; } }

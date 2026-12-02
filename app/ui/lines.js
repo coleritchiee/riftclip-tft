@@ -68,7 +68,15 @@ if (tauri.event) tauri.event.listen("tft-images", () => {
 async function rerank() {
   savePref("tftInventory", lines.inv);
   if (!lines.data) return;
-  lines.ranked = await invoke("tft_rank", { inventory: lines.inv });
+  const units = lines.inv.units;
+  const [ranked, plan, pro] = await Promise.all([
+    invoke("tft_rank", { inventory: lines.inv }),
+    invoke("tft_hold_plan", { inventory: lines.inv }).catch(() => null),
+    units.length >= 2 ? invoke("tft_pro_advice", { units }).catch(() => null) : Promise.resolve(null),
+  ]);
+  lines.ranked = ranked;
+  lines.plan = plan;
+  lines.pro = pro;
 }
 
 function changeInv(fn) {
@@ -364,6 +372,7 @@ function lineCard(s) {
   const pkgs = (lines.analysis && lines.analysis.comp_packages[c.id]) || [];
   const pivots = (lines.analysis && lines.analysis.pivots[c.id]) || [];
   const raise = s.tier === c.max_tier ? [] : unmetConditions(c, s).slice(0, 4);
+  const pro = lines.pro && lines.pro.into.find(([id]) => id === c.id);
   return h("div", { class: "card tft-line" + (s.playable ? "" : " unplayable"), onclick: () => openComp(c.id) },
     h("div", { class: "head" },
       tierBadge(s),
@@ -371,6 +380,7 @@ function lineCard(s) {
       h("div", { class: "title" },
         h("h3", {}, c.name),
         h("div", { class: "dim" }, [c.econ, c.damage, `up to ${c.max_tier}`, pkgs.length ? `${pkgs.length} packages` : "", pivots.length ? `pivots: ${pivots.slice(0, 2).map((p) => comp(p.comp).name).join(", ")}` : ""].filter(Boolean).join(" · "))),
+      pro ? h("span", { class: "tft-probadge", title: "Tracked players went into this from boards like yours" }, `pros ×${pro[1]}${pro[2] ? ` · ${pro[2].toFixed(1)}` : ""}`) : null,
       h("div", { class: "fit", title: `Fit with what you have: items ${s.item_points.toFixed(1)} + units ${s.unit_points.toFixed(1)}` },
         h("span", { class: "num score" }, (s.item_points + s.unit_points).toFixed(1)), h("span", { class: "dim" }, "fit")),
       h("span", { class: "chev" }, icon("chevr"))),
@@ -407,6 +417,55 @@ function feederHints() {
       h("span", { class: "into" }, h("span", { class: "dim small" }, "→"), f.leads_to.slice(0, 3).map((id) => compChip(id))))));
 }
 
+const sr = (x) => (x ? `${x[0]}-${x[1]}` : "–");
+
+/** Stage 1: units to hold for the components entered, and what each next
+ * component would change. */
+function holdCard() {
+  const p = lines.plan;
+  if (!p || !p.units.length) return null;
+  const inv = lines.inv;
+  if (inv.units.length >= 4 && !lines.showHold) {
+    return h("div", { class: "tft-hold-mini" }, h("button", { class: "ghost", onclick: () => { lines.showHold = true; renderLines(); } }, "Stage 1: units to hold…"));
+  }
+  const top = p.units.slice(0, 6);
+  const held = new Set(inv.units);
+  const pick = lines.holdIf;
+  const ifc = pick ? p.if_component.find((c) => c.component === pick) : null;
+  const compName = (api) => itemName(api);
+  return h("div", { class: "card tft-hold" },
+    h("h3", {}, "Stage 1: hold these", h("span", { class: "r dim" }, inv.components.length ? `for ${inv.components.map(compName).join(" + ")}` : "no components yet: from the strongest lines"),
+      inv.units.length >= 4 ? h("button", { class: "ghost", onclick: () => { lines.showHold = false; renderLines(); } }, "Hide") : null),
+    h("div", { class: "tft-hold-list" }, top.map((u, i) => h("div", { class: "tft-hold-u" + (held.has(u.unit) ? " held" : "") },
+      h("span", { class: "rank" }, i + 1), unitIco(u.unit),
+      h("div", { class: "meta" }, h("b", {}, unitName(u.unit)), h("span", { class: "dim small" }, u.reasons.slice(0, 2).join(" · ")))))),
+    h("div", { class: "tft-hold-if" },
+      h("span", { class: "dim small" }, "If the next component is"),
+      h("span", { class: "tft-held" }, p.if_component.map((c) => h("button", { class: "ghost comp" + (pick === c.component ? " on" : ""), title: compName(c.component),
+        onclick: () => { lines.holdIf = pick === c.component ? null : c.component; renderLines(); } }, itemIco(c.component, "sm"), c.up.length ? h("span", { class: "up small" }, `+${c.up.length}`) : null))),
+      ifc ? h("div", { class: "tft-hold-delta" },
+        ifc.up.length ? h("span", {}, h("span", { class: "dim small" }, "up: "), ifc.up.map(([u, n]) => h("span", { class: "tft-chip static" }, unitIco(u, "sm"), unitName(u), h("span", { class: "up small" }, n ? ` ↑${n}` : " new")))) : h("span", { class: "dim small" }, "No change to the top six."),
+        ifc.out.length ? h("span", {}, h("span", { class: "dim small" }, " out: "), ifc.out.map((u) => h("span", { class: "tft-chip static dim" }, unitIco(u, "sm"), unitName(u)))) : null,
+        ifc.top_line && comp(ifc.top_line) ? h("span", {}, h("span", { class: "dim small" }, " · leading line "), compChip(ifc.top_line)) : null) : null));
+}
+
+/** What tracked players did from boards like the units entered. */
+function proCard() {
+  const a = lines.pro;
+  if (!a || !a.games) return null;
+  const into = a.into.filter(([c]) => c !== null && comp(c)).slice(0, 4);
+  return h("div", { class: "card tft-pro" },
+    h("h3", {}, "Top players from boards like yours", h("span", { class: "r dim" }, `${a.games} game${a.games === 1 ? "" : "s"} from tracked VODs${a.avg_placement ? ` · average ${a.avg_placement.toFixed(2)}` : ""}`)),
+    into.length ? h("div", {}, h("span", { class: "dim small" }, "Went into "), h("span", { class: "tft-held" }, into.map(([c, n, avgp]) => compChip(c, `×${n}${avgp ? ` · ${avgp.toFixed(1)}` : ""}`)))) : null,
+    a.levels.length ? h("div", { class: "tft-pro-levels" }, h("span", { class: "dim small" }, "Levelled "), a.levels.map((l) => h("span", { class: "lv" }, h("b", {}, `${l.level}`), ` at ${sr(l.top4 || l.avg)}`))) : null,
+    h("div", { class: "tft-pro-ex" }, a.examples.slice(0, 3).map((g) => h("div", { class: "ex" },
+      g.placement ? placeBadge(g.placement) : null,
+      h("span", { class: "dim small" }, g.player.split("#")[0]),
+      h("span", { class: "tft-units-row" }, g.opener_units.map((u) => unitIco(u, "sm"))),
+      h("span", { class: "dim" }, "→"), g.final_comp !== null && comp(g.final_comp) ? compChip(g.final_comp) : null,
+      /^https?:/.test(g.source) ? h("button", { class: "ghost", title: "Watch the game on Twitch", onclick: (e) => { e.stopPropagation(); invoke("open_opgg", { url: `${g.source}?t=${Math.floor(g.at / 3600)}h${Math.floor(g.at / 60) % 60}m${Math.floor(g.at % 60)}s` }).catch(fail); } }, icon("play")) : null))));
+}
+
 function linesList() {
   const empty = !lines.inv.components.length && !lines.inv.items.length && !lines.inv.units.length && !lines.inv.augments.length && !lines.inv.conditions.length;
   const byTier = new Map();
@@ -430,6 +489,8 @@ function linesList() {
   const count = [...byTier.values()].reduce((n, v) => n + v.length, 0);
   return h("div", { class: "tft-lines" },
     h("div", { class: "tft-linebar" }, h("div", { class: "tft-search big" }, icon("search"), search), h("span", { class: "dim" }, `${count} of ${lines.ranked.length} lines`)),
+    holdCard(),
+    proCard(),
     feederHints(),
     empty ? h("p", { class: "dim" }, "Add the components, items, units, augments and conditions you have. Lines are grouped by tier (raised by the conditions you meet), and ordered within a tier by how well they fit.") : null,
     shownOrder.map((t) => h("div", { class: "tft-tiergroup" },
@@ -1388,15 +1449,10 @@ async function setAutosync(on) {
   renderLines();
 }
 
-function ago(unix) {
-  const m = Math.round((Date.now() / 1000 - unix) / 60);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-}
-
 async function loadStreamers() {
   try {
     if (!state.settings) state.settings = await invoke("get_settings");
-    st.view = await invoke("tft_streamers");
+    st.view = await invoke("tft_streamers", { patch: st.patch || null });
   } catch (e) { fail(e); }
   if (lines.view === "streamers") renderLines();
 }
@@ -1502,9 +1558,13 @@ function streamersView() {
   const ov = ovs[scope] || { players: [], summary: { games: 0 }, by_comp: [], openers: [], levels: [], level_games: 0, augments: [], augments_by_slot: [[], [], []] };
   const sr = (x) => (x ? `${x[0]}-${x[1]}` : "–");
   const short = (id) => id.split("#")[0];
-  const scopeBar = h("div", { class: "seg tft-scope" },
+  const patchSel = h("select", { class: "tft-patch", onchange: (e) => { st.patch = e.target.value; loadStreamers(); } },
+    h("option", { value: "", selected: !st.patch }, "All patches"),
+    (v.patches || []).map((p, i) => h("option", { value: p, selected: st.patch === p }, i === 0 ? `${p} (newest)` : p)));
+  const scopeBar = h("div", { class: "tft-scope-bar" }, h("div", { class: "seg tft-scope" },
     h("button", { class: scope === "" ? "active" : "", onclick: () => { st.scope = ""; renderLines(); } }, `All tracked (${tracked.length})`),
-    tracked.map((t) => h("button", { class: scope === t.riot_id ? "active" : "", onclick: () => { st.scope = t.riot_id; renderLines(); } }, short(t.riot_id))));
+    tracked.map((t) => h("button", { class: scope === t.riot_id ? "active" : "", onclick: () => { st.scope = t.riot_id; renderLines(); } }, short(t.riot_id)))),
+    h("span", { class: "dim" }, "Patch"), patchSel);
   const sm = ov.summary;
   const vodGames = (scope ? v.vods.filter((r) => r.player === scope) : v.vods).reduce((n, r) => n + r.games.length, 0);
   const stat = (label, value) => h("div", { class: "tft-stat" }, h("span", { class: "dim small" }, label), h("b", {}, value));
@@ -1545,6 +1605,25 @@ function streamersView() {
           h("td", {}, augIco(a.api, "sm"), " ", augName(a.api)),
           h("td", { class: "num" }, a.picks), h("td", { class: "num" }, a.avg_placement.toFixed(2)), h("td", { class: "num" }, pct(a.top4)),
           h("td", { class: "num dim" }, a.by_slot.join(" / "))))))) : null);
+
+  const tr = v.trends;
+  const delta = (r) => r.share - r.share_before;
+  const trendList = (rows, label, render) => {
+    const up = rows.filter((r) => delta(r) > 0.001).slice(0, 5);
+    const down = rows.filter((r) => delta(r) < -0.001).slice(-5).reverse();
+    const row = (r) => h("div", { class: "tft-trend" }, render(r),
+      h("span", { class: "num " + (delta(r) > 0 ? "up" : "down") }, `${delta(r) > 0 ? "+" : ""}${(delta(r) * 100).toFixed(0)}%`),
+      h("span", { class: "dim small num" }, r.avg !== null && r.avg !== undefined ? r.avg.toFixed(1) : "–", r.avg_before !== null && r.avg_before !== undefined ? ` (was ${r.avg_before.toFixed(1)})` : ""));
+    return h("div", {}, h("div", { class: "dim small" }, label),
+      up.length ? up.map(row) : h("div", { class: "dim small" }, "Nothing rising."),
+      down.length ? [h("div", { class: "dim small tft-trend-sep" }, "Falling"), ...down.map(row)] : null);
+  };
+  const trendsCard = tr && !scope ? h("div", { class: "card tft-sec" },
+    h("h3", {}, `What changed: ${tr.now} against ${tr.before}`, h("span", { class: "r dim" }, `${tr.games} games against ${tr.games_before} · share of games, then average placement`)),
+    h("div", { class: "tft-aug-cols" },
+      trendList(tr.comps.filter((r) => comp(Number(r.key))), "Comps rising", (r) => compChip(Number(r.key))),
+      trendList(tr.openers, "Openers rising", (r) => h("b", { class: "nm" }, r.key)),
+      trendList(tr.augments, "Augments rising", (r) => h("span", { class: "nm" }, augIco(r.key, "sm"), " ", augName(r.key))))) : null;
 
   const sortBy = st.openerSort || "strong";
   // Strongest: average placement, pulled toward 4.5 when there are few games.
@@ -1602,7 +1681,131 @@ function streamersView() {
 
   return h("div", { class: "tft-entries" },
     h("p", { class: "dim" }, "Collect what top players do: their games from Riot's API, and from their stream VODs (or your own recordings), the openers they play and what they turn them into."),
-    scopeBar, summaryCard, openersCard, levelsCard, augmentsCard, playersCard, twitchCard, analyzeCard, vodsCard);
+    scopeBar, summaryCard, trendsCard, openersCard, levelsCard, augmentsCard, playersCard, twitchCard, analyzeCard, vodsCard);
+}
+
+// ---------------------------------------------------------------- review
+
+const rv = { view: null, patch: loadPref("tftReviewPatch", ""), open: {}, reading: false };
+
+if (tauri.event) {
+  tauri.event.listen("tft-tilt", (e) => { rv.tilt = e.payload; toast(e.payload, true); }).catch(() => {});
+  tauri.event.listen("tft-review", () => { rv.reading = false; if (lines.view === "review") loadReview(); }).catch(() => {});
+  tauri.event.listen("tft-history", () => { if (lines.view === "review") loadReview(); }).catch(() => {});
+}
+
+async function loadReview() {
+  try { rv.view = await invoke("tft_review", { patch: rv.patch || null }); } catch (e) { fail(e); }
+  if (lines.view === "review") renderLines();
+}
+
+function lateText(late) {
+  if (Math.abs(late) < 0.5) return h("span", { class: "dim" }, "on time");
+  return h("span", { class: late > 0 ? "down" : "up" }, `${Math.abs(late).toFixed(0)} round${Math.abs(late) >= 1.5 ? "s" : ""} ${late > 0 ? "late" : "early"}`);
+}
+
+function lpText(s) {
+  return s ? `${s.tier.charAt(0)}${s.tier.slice(1).toLowerCase()} ${s.division} ${s.lp} LP` : "–";
+}
+
+function reviewView() {
+  const v = rv.view;
+  if (!v) { loadReview(); return h("p", { class: "dim" }, "Loading…"); }
+  const r = v.review;
+  const patchBar = h("div", { class: "tft-entries-bar" },
+    h("span", { class: "dim" }, "Patch"),
+    h("select", { onchange: (e) => { rv.patch = e.target.value; savePref("tftReviewPatch", rv.patch); loadReview(); } },
+      h("option", { value: "", selected: !rv.patch }, `Newest${v.patches[0] ? ` (${v.patches[0]})` : ""}`),
+      v.patches.map((p) => h("option", { value: p, selected: rv.patch === p }, p)),
+      h("option", { value: "all", selected: rv.patch === "all" }, "All patches")),
+    v.unread ? h("button", { class: "ghost", disabled: rv.reading, onclick: () => { rv.reading = true; invoke("tft_review_read").catch(fail); renderLines(); } }, rv.reading ? "Reading recordings…" : `Read ${v.unread} unread recording${v.unread === 1 ? "" : "s"}`) : h("span", { class: "dim small" }, "Your recordings are read automatically after each game."));
+
+  const tilt = v.tilt ? h("div", { class: "card tft-tilt" }, icon("pause"), h("b", {}, v.tilt)) : null;
+
+  const insights = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Where you lose placements", h("span", { class: "r dim" }, "your games against tracked players' on the same patch")),
+    r.insights.length ? h("ul", { class: "tft-insights" }, r.insights.map((i) => h("li", { class: i.kind }, h("span", { class: "kind" }, i.kind), i.text)))
+      : h("p", { class: "dim" }, "Not enough games yet: play a few with recordings on, and track some streamers."));
+
+  // Leveling: mine against tracked players'.
+  const lv = [...new Set([...r.my_levels.map((l) => l.level), ...r.pro_levels.map((l) => l.level)])].sort((a, b) => a - b);
+  const levels = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Leveling: you against top players"),
+    lv.length ? h("table", { class: "tft-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Level"), h("th", {}, "You"), h("th", {}, "Top players (top-4 games)"), h("th", {}, "Top players (all)"), h("th", {}, ""))),
+      h("tbody", {}, lv.map((n) => {
+        const m = r.my_levels.find((l) => l.level === n), p = r.pro_levels.find((l) => l.level === n);
+        const late = m && p ? m.avg_index - p.avg_index : null;
+        return h("tr", {}, h("td", {}, h("b", {}, `Level ${n}`)), h("td", { class: "num" }, m ? sr(m.avg) : "–"), h("td", { class: "num up" }, p ? sr(p.top4 || p.avg) : "–"), h("td", { class: "num dim" }, p ? sr(p.avg) : "–"), h("td", {}, late === null ? null : lateText(late)));
+      }))) : h("p", { class: "dim" }, "Leveling comes from your recordings and tracked players' VODs."));
+
+  // Sessions and LP.
+  const sessions = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Sessions", h("span", { class: "r dim" }, v.lp.length ? `now ${lpText(v.lp[v.lp.length - 1])}` : "LP is read from Riot's API after each game")),
+    v.lp.length >= 2 ? lpChart(v.lp) : null,
+    v.sessions.length ? h("table", { class: "tft-table" },
+      h("thead", {}, h("tr", {}, h("th", {}, "When"), h("th", {}, "Games"), h("th", {}, "Placements"), h("th", {}, "Avg"), h("th", {}, "Top 4"), h("th", {}, "LP"))),
+      h("tbody", {}, v.sessions.slice(0, 12).map((s) => h("tr", {},
+        h("td", {}, new Date(s.start * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })),
+        h("td", { class: "num" }, s.games.length),
+        h("td", {}, h("span", { class: "tft-places" }, s.games.map(([, p]) => placeBadge(p)))),
+        h("td", { class: "num" }, s.avg_placement.toFixed(2)),
+        h("td", { class: "num" }, `${s.top4}/${s.games.length}`),
+        h("td", { class: "num " + (s.lp_change > 0 ? "up" : s.lp_change < 0 ? "down" : "") }, s.lp_change === null || s.lp_change === undefined ? "–" : `${s.lp_change > 0 ? "+" : ""}${s.lp_change}`))))) : h("p", { class: "dim" }, "No games yet."));
+
+  // Each game.
+  const games = h("div", { class: "card tft-sec" },
+    h("h3", {}, "Games", h("span", { class: "r dim" }, `${r.games.length} on ${v.patch || "all patches"}`)),
+    r.games.length ? r.games.slice(0, 30).map((gr) => {
+      const g = gr.game;
+      const open = rv.open[g.id];
+      const late = gr.levels.filter((l) => l.late >= 1).length;
+      return h("div", { class: "tft-review-game" },
+        h("div", { class: "hd", onclick: () => { rv.open[g.id] = !open; renderLines(); } },
+          placeBadge(g.placement),
+          h("div", { class: "meta" }, h("b", {}, gr.comp !== null && gr.comp !== undefined && comp(gr.comp) ? comp(gr.comp).name : "Other board"), h("span", { class: "dim small" }, `${new Date(g.started_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · level ${g.level}`)),
+          h("span", { class: "tft-held" }, g.augments.map((a) => augIco(a, "sm"))),
+          gr.vod ? (late ? h("span", { class: "down small" }, `${late} level${late === 1 ? "" : "s"} late`) : h("span", { class: "dim small" }, "levels on time")) : h("span", { class: "dim small" }, "not read"),
+          v.recordings[g.id] ? h("button", { class: "ghost", title: "Open the recording", onclick: (e) => { e.stopPropagation(); showTab("matches"); selectMatch(v.recordings[g.id]).catch(fail); } }, icon("play")) : null,
+          icon(open ? "chevl" : "chevr")),
+        open ? h("div", { class: "body" },
+          gr.vod ? h("div", { class: "row" }, h("span", { class: "lbl dim small" }, "Opener"),
+            h("span", { class: "tft-units-row" }, gr.vod.opener_units.map((u) => unitIco(u, "sm"))), traitList2(gr.vod.opener_traits),
+            gr.opener_pros && gr.opener_pros[0] ? h("span", { class: "dim small" }, ` · top players from it: ${gr.opener_pros[0]} games, avg ${gr.opener_pros[1] ? gr.opener_pros[1].toFixed(1) : "–"}`, gr.opener_pros[2] && comp(gr.opener_pros[2]) ? `, mostly into ${comp(gr.opener_pros[2]).name}` : "") : null) : null,
+          gr.levels.length ? h("div", { class: "row" }, h("span", { class: "lbl dim small" }, "Levels"),
+            gr.levels.map((l) => h("span", { class: "lv" }, h("b", {}, l.level), ` ${sr(l.mine)} `, h("span", { class: "dim small" }, `(top ${sr(l.pros)})`), " ", lateText(l.late)))) : null,
+          h("div", { class: "row" }, h("span", { class: "lbl dim small" }, "Augments"),
+            gr.augments.map(([a, picks, avgp]) => h("span", { class: "tft-chip static" }, augIco(a, "sm"), augName(a), h("span", { class: "dim small" }, picks ? ` top players ×${picks} · ${avgp.toFixed(1)}` : " not taken by top players")))),
+          gr.comp_pros ? h("div", { class: "row" }, h("span", { class: "lbl dim small" }, "Comp"), h("span", { class: "dim small" }, `top players: ${gr.comp_pros[0]} games, average ${gr.comp_pros[1].toFixed(2)}`)) : null) : null);
+    }) : h("p", { class: "dim" }, "Set your Riot API key and Riot ID in Settings; games come from Riot's API after each one."));
+
+  return h("div", { class: "tft-entries" }, patchBar, tilt, insights, sessions, levels, games);
+}
+
+/** LP over time as a small line (snapshots after each game). */
+function lpChart(snaps) {
+  const W = 900, H = 120, P = 8;
+  const vals = snaps.map((s) => lpValue(s));
+  const min = Math.min(...vals), max = Math.max(...vals);
+  const span = Math.max(50, max - min);
+  const t0 = snaps[0].at, t1 = snaps[snaps.length - 1].at || t0 + 1;
+  const pts = snaps.map((s, i) => [P + ((s.at - t0) / Math.max(1, t1 - t0)) * (W - 2 * P), H - P - ((vals[i] - min) / span) * (H - 2 * P)]);
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "tft-lpchart");
+  const path = document.createElementNS(ns, "polyline");
+  path.setAttribute("points", pts.map((p) => p.join(",")).join(" "));
+  svg.appendChild(path);
+  for (const [x, y] of pts) { const c = document.createElementNS(ns, "circle"); c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 3); svg.appendChild(c); }
+  return h("div", { class: "tft-lpwrap" }, svg, h("div", { class: "dim small" }, `${lpText(snaps[0])} → ${lpText(snaps[snaps.length - 1])}`));
+}
+
+function lpValue(s) {
+  const tiers = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"];
+  const i = tiers.indexOf(s.tier);
+  if (i < 0) return 2800 + s.lp;
+  return i * 400 + ({ IV: 0, III: 1, II: 2, I: 3 }[s.division] || 0) * 100 + s.lp;
 }
 
 // ---------------------------------------------------------------- page
@@ -1612,7 +1815,7 @@ function renderLines() {
   if (!box) return;
   const d = lines.data;
   const updated = d ? new Date(d.fetched_at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
-  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["units", "Units"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"], ["explorer", "Explorer"], ["streamers", "Streamers"]].map(([v, label]) =>
+  const tabs = h("div", { class: "seg" }, [["lines", "Lines"], ["units", "Units"], ["packages", "Packages"], ["feeders", "Feeders"], ["tags", "Shop tags"], ["history", "History"], ["review", "Review"], ["explorer", "Explorer"], ["streamers", "Streamers"]].map(([v, label]) =>
     h("button", { class: lines.view === v ? "active" : "", onclick: () => setLinesView(v) }, label,
       d && lines.analysis && (v === "packages" || v === "feeders") ? h("span", { class: "dim" }, ` ${lines.analysis[v].length}`) : null,
       v === "tags" && d ? h("span", { class: "dim" }, ` ${Object.keys(taggedUnits()).length}`) : null)));
@@ -1640,6 +1843,7 @@ function renderLines() {
   else if (lines.view === "explorer") main = h("div", { class: "tft-full wide" }, explorerView());
   else if (lines.view === "units") main = h("div", { class: "tft-full wide" }, unitsView());
   else if (lines.view === "streamers") main = h("div", { class: "tft-full wide" }, streamersView());
+  else if (lines.view === "review") main = h("div", { class: "tft-full wide" }, reviewView());
   else if (lines.detail !== null) main = h("div", { class: "tft-full wide" }, compDetail(lines.detail), credit);
   else main = h("div", { class: "tft-layout" }, havePanel(), h("div", {}, linesList(), credit));
   box.replaceChildren(head, main);

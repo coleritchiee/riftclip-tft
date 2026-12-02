@@ -130,6 +130,20 @@ impl RiotApi {
         Ok(entries.into_iter().map(|e| e.1).collect())
     }
 
+    /// A player's ranked TFT standing on a server: (tier, division, LP), or
+    /// `None` when unranked.
+    pub fn rank(&self, puuid: &str, platform: &str) -> Result<Option<(String, String, i32)>, String> {
+        let host = platform.trim().to_ascii_lowercase();
+        if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("choose your server in Settings".into());
+        }
+        let v = self.get(&format!("https://{host}.api.riotgames.com/tft/league/v1/by-puuid/{puuid}"))?;
+        Ok(v.as_array().and_then(|a| a.iter().find(|e| e.get("queueType").and_then(Value::as_str) == Some("RANKED_TFT"))).map(|e| {
+            let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            (s("tier"), s("rank"), e.get("leaguePoints").and_then(Value::as_i64).unwrap_or(0) as i32)
+        }))
+    }
+
     /// A player's most recent match ids.
     pub fn match_ids(&self, puuid: &str, platform: &str, count: u32) -> Result<Vec<String>, String> {
         let ids = self.get(&format!("https://{}.api.riotgames.com/tft/match/v1/matches/by-puuid/{puuid}/ids?start=0&count={}", regional_host(platform), count.clamp(1, 100)))?;

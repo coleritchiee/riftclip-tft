@@ -598,12 +598,48 @@ fn avg_f(v: &[f64]) -> Option<f64> {
 
 /// The overview of `players` (every tracked player when `None`).
 pub fn overview(store: &Store, players: Option<&[String]>, data: &Dataset) -> Overview {
-    let keep = |p: &str| players.is_none_or(|ps| ps.iter().any(|x| x == p));
-    let names: Vec<String> = store.tracked.iter().map(|t| t.riot_id.clone()).filter(|p| keep(p)).collect();
-    let mut games: Vec<crate::history::TftGame> = store.games.iter().filter(|(p, _)| keep(p)).flat_map(|(_, g)| g.iter().cloned()).collect();
+    overview_on(store, players, None, data)
+}
+
+/// The patches tracked players' games were on, newest first.
+pub fn patches(store: &Store) -> Vec<String> {
+    let mut last: BTreeMap<&str, i64> = BTreeMap::new();
+    for g in store.games.values().flatten().filter(|g| !g.patch.is_empty()) {
+        let e = last.entry(g.patch.as_str()).or_insert(g.started_at);
+        *e = (*e).max(g.started_at);
+    }
+    let mut v: Vec<(&str, i64)> = last.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.into_iter().map(|(p, _)| p.to_string()).collect()
+}
+
+/// The overview of `players` (every tracked player when `None`), on one
+/// patch (all when `None`). VOD games count on the patch of their Riot match.
+pub fn overview_on(store: &Store, players: Option<&[String]>, patch: Option<&str>, data: &Dataset) -> Overview {
+    let tracked: Vec<String> = store.tracked.iter().map(|t| t.riot_id.clone()).collect();
+    // Without a list: the tracked players (not the player's own games).
+    let keep = |p: &str| match players {
+        Some(ps) => ps.iter().any(|x| x == p),
+        None => tracked.is_empty() || tracked.iter().any(|x| x == p),
+    };
+    let on_patch = |g: &crate::history::TftGame| patch.is_none_or(|p| g.patch == p);
+    let names: Vec<String> = tracked.iter().filter(|p| keep(p)).cloned().collect();
+    let mut games: Vec<crate::history::TftGame> = store.games.iter().filter(|(p, _)| keep(p)).flat_map(|(_, g)| g.iter().filter(|g| on_patch(g)).cloned()).collect();
     games.iter_mut().for_each(|g| crate::history::resolve(g, data));
     let st = crate::history::stats(&games, data);
-    let vods: Vec<VodRecord> = store.vods.iter().filter(|r| keep(&r.player)).cloned().collect();
+    let patch_of: BTreeMap<&str, &str> = store.games.values().flatten().map(|g| (g.id.as_str(), g.patch.as_str())).collect();
+    let vods: Vec<VodRecord> = store
+        .vods
+        .iter()
+        .filter(|r| keep(&r.player))
+        .map(|r| {
+            let mut r = r.clone();
+            if let Some(p) = patch {
+                r.games.retain(|g| g.match_id.as_deref().and_then(|m| patch_of.get(m)).is_some_and(|gp| *gp == p));
+            }
+            r
+        })
+        .collect();
 
     // Levels.
     let mut by_level: BTreeMap<u8, (Vec<f64>, Vec<f64>, Vec<f64>)> = BTreeMap::new();
@@ -675,6 +711,166 @@ pub fn overview(store: &Store, players: Option<&[String]>, data: &Dataset) -> Ov
     });
 
     Overview { players: names, summary: st.overall, by_comp: st.by_comp, openers: opener_stats(&vods, data), levels, level_games, augments, augments_by_slot }
+}
+
+// ---------------------------------------------------------------- advice while playing
+
+/// A tracked player's game whose opener looked like the player's board.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProGame {
+    pub player: String,
+    pub opener_units: Vec<String>,
+    pub opener_traits: Vec<(String, u32)>,
+    pub final_comp: Option<u64>,
+    pub placement: Option<u32>,
+    /// The VOD and seconds into it, to watch the game.
+    pub source: String,
+    pub at: f64,
+    pub similarity: f64,
+}
+
+/// What tracked players did from boards like the player's.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProAdvice {
+    pub games: u32,
+    pub avg_placement: Option<f64>,
+    /// Comps they went into: (comp id, games, average placement).
+    pub into: Vec<(Option<u64>, u32, Option<f64>)>,
+    /// When they reached each level in those games.
+    pub levels: Vec<LevelRow>,
+    /// The closest games, closest first.
+    pub examples: Vec<ProGame>,
+}
+
+/// How much a tracked player's opener looks like the player's units (0..1):
+/// the share of the player's units in it, else of their traits.
+fn board_similarity(mine: &[String], my_traits: &[(String, u32)], g: &VodGame) -> f64 {
+    if !g.opener_units.is_empty() {
+        let shared = mine.iter().filter(|u| g.opener_units.contains(u)).count();
+        if shared < 2.min(mine.len()) {
+            return 0.0;
+        }
+        return shared as f64 / mine.len().max(1) as f64;
+    }
+    trait_similarity(my_traits, &g.opener_traits)
+}
+
+/// Tracked players' games from boards like `units` (the player's units
+/// now): what they went into, how it went and when they levelled.
+pub fn pro_advice(store: &Store, units: &[String], data: &Dataset) -> ProAdvice {
+    if units.len() < 2 {
+        return ProAdvice::default();
+    }
+    let my_traits = traits_of(units, data);
+    let mut similar: Vec<(f64, &VodRecord, &VodGame)> = store
+        .vods
+        .iter()
+        .flat_map(|r| r.games.iter().map(move |g| (r, g)))
+        .filter(|(r, g)| !r.player.is_empty() && (!g.opener_units.is_empty() || !g.opener_traits.is_empty()))
+        .map(|(r, g)| (board_similarity(units, &my_traits, g), r, g))
+        .filter(|(s, _, _)| *s >= 0.5)
+        .collect();
+    similar.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let places: Vec<u32> = similar.iter().filter_map(|(_, _, g)| g.placement).collect();
+    let mut into: BTreeMap<Option<u64>, (u32, Vec<u32>)> = BTreeMap::new();
+    for (_, _, g) in &similar {
+        let e = into.entry(g.final_comp).or_default();
+        e.0 += 1;
+        e.1.extend(g.placement);
+    }
+    let mut into: Vec<(Option<u64>, u32, Option<f64>)> = into.into_iter().map(|(c, (n, p))| (c, n, avg(&p))).collect();
+    into.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.unwrap_or(9.0).total_cmp(&b.2.unwrap_or(9.0))));
+    // Level-ups in those games, as the overview counts them.
+    let sub = Store { vods: similar.iter().map(|(_, r, g)| VodRecord { player: r.player.clone(), games: vec![(*g).clone()], ..Default::default() }).collect(), ..Default::default() };
+    let levels = overview(&sub, None, data).levels;
+    ProAdvice {
+        games: similar.len() as u32,
+        avg_placement: avg(&places),
+        into,
+        levels,
+        examples: similar
+            .iter()
+            .take(6)
+            .map(|(s, r, g)| ProGame {
+                player: r.player.clone(),
+                opener_units: g.opener_units.clone(),
+                opener_traits: g.opener_traits.clone(),
+                final_comp: g.final_comp,
+                placement: g.placement,
+                source: r.source.clone(),
+                at: g.start,
+                similarity: *s,
+            })
+            .collect(),
+    }
+}
+
+// ---------------------------------------------------------------- trends
+
+/// How something's play and results moved between two patches.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TrendRow {
+    /// Comp id (as text), opener name or augment API name.
+    pub key: String,
+    /// Share of games (0..1) now and before.
+    pub share: f64,
+    pub share_before: f64,
+    pub avg: Option<f64>,
+    pub avg_before: Option<f64>,
+    pub games: u32,
+}
+
+/// What changed between `before` and `now` (patches) among tracked players.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Trends {
+    pub now: String,
+    pub before: String,
+    pub games: u32,
+    pub games_before: u32,
+    /// Each sorted by how much more it is played now (most risen first).
+    pub comps: Vec<TrendRow>,
+    pub openers: Vec<TrendRow>,
+    pub augments: Vec<TrendRow>,
+}
+
+fn trend_rows(now: Vec<(String, u32, Option<f64>)>, before: Vec<(String, u32, Option<f64>)>, total: f64, total_before: f64) -> Vec<TrendRow> {
+    let mut map: BTreeMap<String, TrendRow> = BTreeMap::new();
+    for (k, n, a) in now {
+        let e = map.entry(k.clone()).or_insert_with(|| TrendRow { key: k, ..Default::default() });
+        e.share = n as f64 / total.max(1.0);
+        e.avg = a;
+        e.games = n;
+    }
+    for (k, n, a) in before {
+        let e = map.entry(k.clone()).or_insert_with(|| TrendRow { key: k, ..Default::default() });
+        e.share_before = n as f64 / total_before.max(1.0);
+        e.avg_before = a;
+    }
+    let mut v: Vec<TrendRow> = map.into_values().collect();
+    v.sort_by(|a, b| (b.share - b.share_before).total_cmp(&(a.share - a.share_before)));
+    v
+}
+
+/// Tracked players' comps, openers and augments on the newest patch against
+/// the one before (or `None` when there is only one patch).
+pub fn trends(store: &Store, data: &Dataset) -> Option<Trends> {
+    let ps = patches(store);
+    let (now, before) = (ps.first()?, ps.get(1)?);
+    let a = overview_on(store, None, Some(now), data);
+    let b = overview_on(store, None, Some(before), data);
+    let comps = |o: &Overview| o.by_comp.iter().filter_map(|(c, s)| c.map(|c| (c.to_string(), s.games, Some(s.avg_placement)))).collect::<Vec<_>>();
+    let openers = |o: &Overview| o.openers.iter().map(|r| (r.opener.clone(), r.games, r.avg_placement)).collect::<Vec<_>>();
+    let augs = |o: &Overview| o.augments.iter().map(|r| (r.api.clone(), r.picks, Some(r.avg_placement))).collect::<Vec<_>>();
+    let vod_games = |o: &Overview| o.openers.iter().map(|r| r.games).sum::<u32>() as f64;
+    Some(Trends {
+        now: now.clone(),
+        before: before.clone(),
+        games: a.summary.games,
+        games_before: b.summary.games,
+        comps: trend_rows(comps(&a), comps(&b), a.summary.games as f64, b.summary.games as f64),
+        openers: trend_rows(openers(&a), openers(&b), vod_games(&a), vod_games(&b)),
+        augments: trend_rows(augs(&a), augs(&b), a.summary.games as f64, b.summary.games as f64),
+    })
 }
 
 /// The Riot match ids whose early game has already been read from a VOD.
@@ -877,6 +1073,46 @@ mod tests {
         let one = overview(&store, Some(&["B#1".to_string()]), &d);
         assert_eq!((one.players.clone(), one.summary.games, one.level_games), (vec!["B#1".to_string()], 1, 1));
         assert_eq!(one.levels[0].avg, (2, 3));
+    }
+
+    #[test]
+    fn advice_from_boards_like_mine() {
+        let d = data();
+        let vg = |units: &[&str], comp: u64, place: u32| VodGame { opener_units: units.iter().map(|s| s.to_string()).collect(), final_comp: Some(comp), placement: Some(place), levels: vec![(4, (2, 1))], ..Default::default() };
+        let store = Store {
+            vods: vec![
+                VodRecord { player: "A#1".into(), source: "https://twitch.tv/videos/1".into(), games: vec![vg(&["Gnar", "Olaf", "Gragas"], 1, 2), vg(&["Kaisa", "Karthus"], 9, 7)], ..Default::default() },
+                VodRecord { player: "B#1".into(), games: vec![vg(&["Gnar", "Olaf", "Kaisa", "Gragas"], 1, 4)], ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let mine = ["Gnar".to_string(), "Olaf".to_string()];
+        let a = pro_advice(&store, &mine, &d);
+        assert_eq!(a.games, 2);
+        assert_eq!(a.into, vec![(Some(1), 2, Some(3.0))]);
+        assert_eq!(a.avg_placement, Some(3.0));
+        assert_eq!(a.levels[0].avg, (2, 1));
+        assert_eq!(a.examples[0].similarity, 1.0);
+        assert!(pro_advice(&store, &mine[..1], &d).games == 0);
+    }
+
+    #[test]
+    fn patches_and_trends() {
+        let d = data();
+        let g = |id: &str, patch: &str, at: i64, place: u32, augs: &[&str]| crate::history::TftGame { id: id.into(), patch: patch.into(), started_at: at, placement: place, augments: augs.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+        let mut store = Store::default();
+        store.tracked = vec![Tracked { riot_id: "A#1".into(), ..Default::default() }];
+        store.games.insert("A#1".into(), vec![g("m1", "16.2", 100, 2, &["Old"]), g("m2", "16.2", 110, 6, &["Old"]), g("m3", "16.3", 200, 1, &["New"]), g("m4", "16.3", 210, 3, &["New", "Old"])]);
+        // The player's own VOD game is not a tracked player's.
+        store.vods = vec![VodRecord { player: "Me#1".into(), games: vec![VodGame { opener: Some("Mine".into()), match_id: Some("x".into()), ..Default::default() }], ..Default::default() }];
+        assert_eq!(patches(&store), vec!["16.3", "16.2"]);
+        assert_eq!(overview_on(&store, None, Some("16.3"), &d).summary.games, 2);
+        assert!(overview(&store, None, &d).openers.is_empty());
+        let t = trends(&store, &d).unwrap();
+        assert_eq!((t.now.as_str(), t.before.as_str(), t.games, t.games_before), ("16.3", "16.2", 2, 2));
+        assert_eq!(t.augments[0].key, "New");
+        assert_eq!((t.augments[0].share, t.augments[0].share_before), (1.0, 0.0));
+        assert_eq!(t.augments.last().unwrap().key, "Old");
     }
 
     #[test]
