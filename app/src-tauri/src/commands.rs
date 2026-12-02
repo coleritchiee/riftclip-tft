@@ -1092,6 +1092,13 @@ pub fn collect_ladder(state: &AppState, source: &str, players: u32, games: u32, 
                 let _ = save_pool(state);
             }
         }
+        // Keep the newest four patches: older boards say little about now.
+        with_pool(state, |p| {
+            let keep: Vec<String> = tft::meta::patches(p).into_iter().take(4).collect();
+            if keep.len() == 4 {
+                p.retain(|g| keep.contains(&g.patch));
+            }
+        });
         save_pool(state)?;
         Ok(added)
     })();
@@ -1753,7 +1760,8 @@ pub fn tft_review(state: State<AppState>, patch: Option<String>) -> Result<Revie
         Some(p) if !p.is_empty() => Some(p.to_string()),
         _ => patches.first().cloned(),
     };
-    let review = tft::review::review(&store, &settings.riot_id, &history.games, patch.as_deref(), &data);
+    let ladder = ladder_report(&state, patch.as_deref().or(Some("all")));
+    let review = tft::review::review(&store, &settings.riot_id, &history.games, patch.as_deref(), &data, Some(&ladder).filter(|r| r.boards >= 200));
     let lp = read_lp(&state);
     let sessions = tft::review::sessions(&history.games, &lp);
     let tilt = tft::review::tilt(&sessions, now_unix(), 3);

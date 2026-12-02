@@ -70,7 +70,14 @@ fn aug_name(data: &Dataset, api: &str) -> String {
 /// Review the player's games (`mine`, from Riot's API) against tracked
 /// players, on `patch` (all when `None`). `me` is the player's Riot ID, whose
 /// recordings' VOD games are in `store.vods` under it.
-pub fn review(store: &Store, me: &str, mine: &[TftGame], patch: Option<&str>, data: &Dataset) -> Review {
+/// How many standard errors apart two averages of placements are.
+fn gap_z(gap: f64, n1: usize, n2: u32) -> f64 {
+    gap / (crate::meta::PLACEMENT_SD * (1.0 / n1.max(1) as f64 + 1.0 / n2.max(1) as f64).sqrt())
+}
+
+/// `ladder`: the ladder report, the benchmark for comps and augments where
+/// it has enough boards (it has far more than tracked players).
+pub fn review(store: &Store, me: &str, mine: &[TftGame], patch: Option<&str>, data: &Dataset, ladder: Option<&crate::meta::Report>) -> Review {
     let pros: Overview = overview_on(store, None, patch, data);
     let mut my_games: Vec<TftGame> = mine.iter().filter(|g| patch.is_none_or(|p| g.patch == p)).cloned().collect();
     my_games.iter_mut().for_each(|g| crate::history::resolve(g, data));
@@ -78,7 +85,9 @@ pub fn review(store: &Store, me: &str, mine: &[TftGame], patch: Option<&str>, da
     let my_vods: BTreeMap<&str, &VodGame> = store.vods.iter().filter(|r| r.player == me).flat_map(|r| r.games.iter()).filter_map(|g| g.match_id.as_deref().map(|m| (m, g))).collect();
     let pro_level = |l: u8| pros.levels.iter().find(|r| r.level == l).map(|r| r.top4.unwrap_or(r.avg));
     let aug_row = |a: &str| pros.augments.iter().find(|r| r.api == a);
-    let pro_comp = |c: u64| pros.by_comp.iter().find(|(id, _)| *id == Some(c)).map(|(_, s)| (s.games, s.avg_placement));
+    // The benchmark for a comp: the ladder with enough boards, else tracked players.
+    let ladder_comp = |c: u64| ladder.and_then(|r| r.comps.iter().find(|m| m.comp == c)).filter(|m| m.est.n >= 20).map(|m| (m.est.n, m.est.avg, "the ladder"));
+    let pro_comp = |c: u64| ladder_comp(c).or_else(|| pros.by_comp.iter().find(|(id, _)| *id == Some(c)).map(|(_, s)| (s.games, s.avg_placement, "tracked players")));
 
     let mut reviews = Vec::new();
     for g in &my_games {
@@ -100,7 +109,7 @@ pub fn review(store: &Store, me: &str, mine: &[TftGame], patch: Option<&str>, da
         });
         let augments = g.augments.iter().map(|a| (a.clone(), aug_row(a).map_or(0, |r| r.picks), aug_row(a).map(|r| r.avg_placement))).collect();
         let comp = crate::history::closest_comp(g, data);
-        reviews.push(GameReview { game: g.clone(), vod, levels, opener_pros, augments, comp, comp_pros: comp.and_then(pro_comp) });
+        reviews.push(GameReview { game: g.clone(), vod, levels, opener_pros, augments, comp, comp_pros: comp.and_then(pro_comp).map(|(n, a, _)| (n, a)) });
     }
 
     // ---- across games
@@ -146,16 +155,34 @@ pub fn review(store: &Store, me: &str, mine: &[TftGame], patch: Option<&str>, da
         }
     }
     for (c, places) in &by_comp {
-        let (Some((n, pro_avg)), true) = (pro_comp(*c), places.len() >= 3) else { continue };
+        let (Some((n, pro_avg, who)), true) = (pro_comp(*c), places.len() >= 3) else { continue };
         let my_avg = places.iter().sum::<u32>() as f64 / places.len() as f64;
         let gap = my_avg - pro_avg;
-        if gap.abs() >= 0.8 {
+        // Only gaps unlikely to be luck.
+        let z = gap_z(gap, places.len(), n);
+        if gap.abs() >= 0.5 && z.abs() >= 1.3 {
             let (txt, w) = if gap > 0.0 {
-                (format!("{}: you average {my_avg:.1} over {} games; tracked players {pro_avg:.1} over {n}.", comp_name(data, *c), places.len()), gap * (places.len() as f64).sqrt() * 0.4)
+                (format!("{}: you average {my_avg:.1} over {} games; {who} {pro_avg:.1} over {n}.", comp_name(data, *c), places.len()), gap * z.min(3.0) * 0.35)
             } else {
-                (format!("{}: you average {my_avg:.1} over {} games, better than tracked players ({pro_avg:.1}). Keep it.", comp_name(data, *c), places.len()), 0.2)
+                (format!("{}: you average {my_avg:.1} over {} games, better than {who} ({pro_avg:.1}). Keep it.", comp_name(data, *c), places.len()), 0.2)
             };
             insights.push(Insight { kind: "comp".into(), text: txt, weight: w });
+        }
+    }
+    // Comps the player plays a lot that do badly on the ladder overall.
+    if let Some(r) = ladder {
+        for (c, places) in &by_comp {
+            let Some(m) = r.comps.iter().find(|m| m.comp == *c && m.est.n >= 40) else { continue };
+            if places.len() >= 4 && places.len() * 6 >= placed.len() && m.est.hi < r.baseline {
+                continue;
+            }
+            if places.len() >= 4 && places.len() * 6 >= placed.len() && m.est.lo > r.baseline + 0.2 {
+                insights.push(Insight {
+                    kind: "comp".into(),
+                    text: format!("You play {} in {} of your {} games, but it averages {:.2} on the ladder ({} boards, tier {:?}). Something else may serve you better this patch.", comp_name(data, *c), places.len(), placed.len(), m.est.shrunk, m.est.n, m.data_tier),
+                    weight: (m.est.shrunk - r.baseline) * 1.5,
+                });
+            }
         }
     }
     // Augments the player takes often that do worse for them, or that top
@@ -167,13 +194,24 @@ pub fn review(store: &Store, me: &str, mine: &[TftGame], patch: Option<&str>, da
         }
     }
     let pro_picks: u32 = pros.augments.iter().map(|a| a.picks).sum();
+    let ladder_aug = |a: &str| ladder.and_then(|r| r.augments.iter().find(|x| x.key == a)).cloned();
     for (a, places) in &by_aug {
         if places.len() < 3 {
             continue;
         }
         let my_avg = places.iter().sum::<u32>() as f64 / places.len() as f64;
+        // An augment that costs placements on the ladder, inside the comps
+        // it is played in.
+        if let Some(x) = ladder_aug(a).filter(|x| x.adj.unwrap_or(0.0) >= 0.15 && x.adj_z.unwrap_or(0.0) >= 1.6) {
+            insights.push(Insight {
+                kind: "augment".into(),
+                text: format!("{}: you took it {} times; on the ladder it costs about {:.2} placements in the comps it goes in ({} boards).", aug_name(data, a), places.len(), x.adj.unwrap_or(0.0), x.est.n),
+                weight: x.adj.unwrap_or(0.0) * places.len() as f64 * 0.3,
+            });
+            continue;
+        }
         match aug_row(a) {
-            Some(r) if my_avg - r.avg_placement >= 1.0 => insights.push(Insight {
+            Some(r) if my_avg - r.avg_placement >= 1.0 && gap_z(my_avg - r.avg_placement, places.len(), r.picks) >= 1.3 => insights.push(Insight {
                 kind: "augment".into(),
                 text: format!("{}: {my_avg:.1} for you over {} picks; {:.1} for tracked players over {}.", aug_name(data, a), places.len(), r.avg_placement, r.picks),
                 weight: (my_avg - r.avg_placement) * 0.4,
@@ -337,7 +375,7 @@ mod tests {
             VodRecord { player: "Me#1".into(), games: vec![vg("m1", (3, 5), 6), vg("m2", (3, 4), 5), vg("m3", (3, 6), 7)], ..Default::default() },
         ];
         let mine = vec![g("m1", 0, 6, &["Bad"]), g("m2", 10, 5, &["Bad"]), g("m3", 20, 7, &["Bad"])];
-        let r = review(&store, "Me#1", &mine, None, &data);
+        let r = review(&store, "Me#1", &mine, None, &data, None);
         assert_eq!(r.games.len(), 3);
         assert_eq!(r.games[0].game.id, "m3");
         let l6 = r.games[0].levels.iter().find(|l| l.level == 6).unwrap();
@@ -345,11 +383,12 @@ mod tests {
         assert_eq!(r.games[0].augments, vec![("Bad".to_string(), 1, Some(3.0))]);
         let texts: Vec<&str> = r.insights.iter().map(|i| i.text.as_str()).collect();
         assert!(texts.iter().any(|t| t.starts_with("You reach level 6 about 3.0 rounds later")), "{texts:?}");
-        assert!(texts.iter().any(|t| t.starts_with("Bad: 6.0 for you over 3 picks")), "{texts:?}");
+        // Three picks against one is too little to call.
+        assert!(!texts.iter().any(|t| t.starts_with("Bad:")), "{texts:?}");
         assert!(texts.iter().any(|t| t.starts_with("You average 6.00 over 3 games")));
         assert_eq!(r.my_levels.iter().find(|l| l.level == 6).unwrap().avg, (3, 5));
         // On another patch there is nothing.
-        assert!(review(&store, "Me#1", &mine, Some("16.1"), &data).games.is_empty());
+        assert!(review(&store, "Me#1", &mine, Some("16.1"), &data, None).games.is_empty());
     }
 
     #[test]

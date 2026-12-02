@@ -80,13 +80,20 @@ pub struct Row {
     pub delta: f64,
     /// The delta in standard errors: beyond about 1.6 it is unlikely to be luck.
     pub z: f64,
+    /// For augments overall: the effect inside the comps it was played in
+    /// (each board against its own comp's average), so an augment is not
+    /// credited for the comps it tends to go with. Shrunk toward 0.
+    #[serde(default)]
+    pub adj: Option<f64>,
+    #[serde(default)]
+    pub adj_z: Option<f64>,
 }
 
 fn row(key: String, places: &[u32], base: &Est, base_n: usize) -> Row {
     let e = Est::of(places, base.avg);
     let delta = e.shrunk - base.avg;
     let se = PLACEMENT_SD / (e.n as f64 + PRIOR_GAMES).sqrt();
-    Row { key, est: e, freq: places.len() as f64 / base_n.max(1) as f64, delta, z: delta / se }
+    Row { key, est: e, freq: places.len() as f64 / base_n.max(1) as f64, delta, z: delta / se, adj: None, adj_z: None }
 }
 
 fn rows(groups: BTreeMap<String, Vec<u32>>, base: &Est, base_n: usize, min: u32) -> Vec<Row> {
@@ -312,6 +319,25 @@ pub fn report(pool: &[TftGame], data: &Dataset, patch: Option<&str>) -> Report {
             e.2.entry(i.clone()).or_default().push(g.placement);
         }
     }
+    // Each board's placement against its comp's average, for augments.
+    let comp_avg: BTreeMap<u64, f64> = in_comp.iter().map(|(c, (p, _, _))| (*c, p.iter().sum::<u32>() as f64 / p.len().max(1) as f64)).collect();
+    let mut resid: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    for (g, c) in &boards {
+        let Some(avg) = c.and_then(|c| comp_avg.get(&c)) else { continue };
+        for a in &g.augments {
+            resid.entry(a.as_str()).or_default().push(g.placement as f64 - avg);
+        }
+    }
+    let mut augments = rows(augs, &base, n, MIN_GAMES);
+    for r in &mut augments {
+        if let Some(v) = resid.get(r.key.as_str()).filter(|v| v.len() as u32 >= MIN_GAMES) {
+            let k = v.len() as f64 + PRIOR_GAMES;
+            let adj = v.iter().sum::<f64>() / k;
+            r.adj = Some(adj);
+            r.adj_z = Some(adj / (PLACEMENT_SD / k.sqrt()));
+        }
+    }
+    augments.sort_by(|a, b| a.adj.unwrap_or(a.delta).total_cmp(&b.adj.unwrap_or(b.delta)));
     let mut comp_augments = BTreeMap::new();
     let mut comp_items = BTreeMap::new();
     for (c, (places, augs, items)) in in_comp {
@@ -327,7 +353,7 @@ pub fn report(pool: &[TftGame], data: &Dataset, patch: Option<&str>) -> Report {
         matched: boards.iter().filter(|(_, c)| c.is_some()).count() as f64 / n.max(1) as f64,
         baseline,
         comps,
-        augments: rows(augs, &base, n, MIN_GAMES),
+        augments,
         units: rows(units, &base, n, MIN_GAMES),
         three_stars,
         comp_augments,
@@ -607,6 +633,8 @@ mod tests {
         // Augments and 3-stars against all boards.
         assert_eq!(r.augments[0].key, "Good");
         assert!(r.augments[0].delta < -1.0 && r.augments[0].z < -1.6);
+        // Inside the guns, Good still helps; "Meh" goes with both comps.
+        assert!(r.augments[0].adj.unwrap() < -0.5, "{:?}", r.augments[0]);
         assert_eq!(r.three_stars[0].key, "A");
         // Inside each comp: Good does better with the guns.
         let good = r.comp_augments[&1].iter().find(|x| x.key == "Good").unwrap();
@@ -630,6 +658,36 @@ mod tests {
         let r2 = report(&p, &d, None);
         assert!((r2.baseline - r.baseline).abs() < 1e-9 && r2.matched < 0.6);
         assert_eq!(r2.comps.iter().map(|c| c.data_tier).collect::<Vec<_>>(), r.comps.iter().map(|c| c.data_tier).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn augments_are_not_credited_for_their_comp() {
+        // "Rider" is only ever taken in the strong comp and changes nothing
+        // there; "Real" helps inside both comps.
+        let d = data();
+        let mut p = Vec::new();
+        for i in 0..400u32 {
+            let gun = i % 2 == 0;
+            let real = i % 4 < 2;
+            let base = if gun { 3 } else { 6 };
+            let place = (base + (i / 4) % 2 - if real { 1 } else { 0 }).clamp(1, 8);
+            let units = if gun { vec![unit("A", 2, &[]), unit("B", 2, &[]), unit("C", 2, &[]), unit("D", 2, &[])] } else { vec![unit("E", 2, &[]), unit("F", 2, &[]), unit("G", 2, &[]), unit("H", 2, &[])] };
+            let mut augments = vec![];
+            if gun && (i / 8) % 2 == 0 {
+                augments.push("Rider".to_string());
+            }
+            if real {
+                augments.push("Real".to_string());
+            }
+            p.push(TftGame { id: format!("r{i}"), patch: "16.4".into(), placement: place, units, augments, ..Default::default() });
+        }
+        let r = report(&p, &d, None);
+        let get = |k: &str| r.augments.iter().find(|x| x.key == k).unwrap().clone();
+        let (rider, real) = (get("Rider"), get("Real"));
+        assert!(rider.delta < -1.0, "raw: looks great {rider:?}");
+        assert!(rider.adj.unwrap().abs() < 0.2, "adjusted: does nothing {rider:?}");
+        assert!(real.adj.unwrap() < -0.4 && real.adj_z.unwrap() < -1.6, "{real:?}");
+        assert_eq!(r.augments[0].key, "Real", "sorted by the adjusted effect");
     }
 
     #[test]

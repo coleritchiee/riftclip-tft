@@ -1999,13 +1999,16 @@ function ladderExtrasView() {
     const l = list.filter((x) => !q || augName(x.key).toLowerCase().includes(q) || unitName(x.key).toLowerCase().includes(q));
     return mt.augSort === "best" ? l : mt.augSort === "worst" ? [...l].reverse() : [...l].sort((a, b) => b.freq - a.freq);
   };
+  // Augments: the effect inside the comps they were played in, when known.
+  const eff = (x) => (x.adj !== null && x.adj !== undefined ? { ...x, delta: x.adj, z: x.adj_z } : x);
   const table = (title, list, ico, name, note) => h("div", { class: "card tft-sec" },
     h("h3", {}, title, h("span", { class: "r dim" }, note)),
     list.length ? h("table", { class: "tft-table" },
-      h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Effect"), h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Picked"))),
+      h("thead", {}, h("tr", {}, h("th", {}, ""), h("th", {}, "Effect"), list.some((x) => x.adj !== null && x.adj !== undefined) ? h("th", { title: "Against all boards, not adjusted for the comps it goes with" }, "Raw") : null, h("th", {}, "Avg place"), h("th", {}, "Top 4"), h("th", {}, "Picked"))),
       h("tbody", {}, sortRows(list).slice(0, 40).map((x) => h("tr", {},
         h("td", {}, h("span", { class: "tft-nm" }, ico(x.key), name(x.key))),
-        h("td", {}, deltaTag(x)),
+        h("td", {}, deltaTag(eff(x))),
+        x.adj !== null && x.adj !== undefined ? h("td", { class: "dim small num" }, fmtDelta(x.delta)) : null,
         h("td", {}, estBar(x.est, r.baseline)),
         h("td", { class: "num" }, pct(x.est.top4)),
         h("td", { class: "num" }, `${(x.freq * 100).toFixed(1)}%`)))) ) : h("p", { class: "dim" }, "Not enough boards yet."));
@@ -2013,8 +2016,8 @@ function ladderExtrasView() {
     h("div", { class: "tft-entries-bar" },
       h("div", { class: "seg small-seg" }, [["best", "Best"], ["worst", "Worst"], ["common", "Most picked"]].map(([k, l]) => h("button", { class: mt.augSort === k ? "active" : "", onclick: () => { mt.augSort = k; renderLines(); } }, l))),
       h("input", { type: "text", id: "tft-aug-q", placeholder: "Filter by name…", value: mt.augQuery, oninput: (e) => { mt.augQuery = e.target.value; const pos = e.target.selectionStart; renderLines(); const el = $("tft-aug-q"); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } }),
-      h("span", { class: "dim small" }, "Effect: average placement with it minus all boards' (negative is better), adjusted for sample size. Faded: could be luck.")),
-    table("Augments", r.augments, (k) => augIco(k, "sm"), augName, "against all boards"),
+      h("span", { class: "dim small" }, "Effect: how much it moves average placement (negative is better), adjusted for sample size. Faded: could be luck.")),
+    table("Augments", r.augments, (k) => augIco(k, "sm"), augName, "effect inside the comps it was played in, so an augment isn't credited for strong comps it goes with"),
     h("div", { class: "tft-dgrid" },
       h("div", { class: "col" }, table("3-stars", r.three_stars, (k) => unitIco(k, "sm"), unitName, "against the unit at any star level")),
       h("div", { class: "col" }, table("Units", r.units, (k) => unitIco(k, "sm"), unitName, "fielded, against all boards"))));
@@ -2032,8 +2035,8 @@ function ladderCompSection(c) {
   if (!d || d.est.n < 8) return section("On the ladder", h("p", { class: "dim" }, d ? `Only ${d.est.n} ladder boards of this comp so far: not enough to say what wins in it.` : "Loading…"));
   const m = metaOf(id);
   const itemRow = (x) => h("div", { class: "tft-lrow" }, h("span", { class: "tft-nm" }, itemIco(x.key, "sm"), itemName(x.key)), deltaTag(x), h("span", { class: "dim small num" }, `${Math.round(x.freq * 100)}%`));
-  const best = (list, n) => list.filter((x) => x.delta < 0).slice(0, n);
-  const worst = (list, n) => list.filter((x) => x.delta > 0).slice(-n).reverse();
+  const best = (list, n) => list.filter((x) => x.delta < -0.02).slice(0, n);
+  const worst = (list, n) => list.filter((x) => x.delta > 0.02).slice(-n).reverse();
   const carries = d.carries.filter((k) => k.items.length).map((k) => h("div", { class: "tft-lcarry" },
     h("div", { class: "hd" }, unitIco(k.unit), h("b", {}, unitName(k.unit)), h("span", { class: "dim small" }, `${k.boards} boards with items`)),
     k.builds.length ? h("div", { class: "builds" }, k.builds.slice(0, 3).map((b) => h("div", { class: "tft-lrow" }, h("span", { class: "tft-nm" }, b.key.split("+").map((i) => itemIco(i, "sm"))), deltaTag(b), h("span", { class: "dim small num" }, `${b.est.n}×`)))) : null,
