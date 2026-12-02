@@ -966,3 +966,5 @@ button.util { padding: 1px 6px; }
 .tft-matrix .res { position: relative; }
 .tft-matrix .res .fx { position: absolute; left: 50%; bottom: -12px; transform: translateX(-50%); font-family: var(--mono); font-size: 9.5px; font-weight: 700; white-space: nowrap; }
 .tft-matrix .rows .row { padding-bottom: 8px; }
+.tft-slot.makes { box-shadow: 0 0 0 2px rgba(0, 211, 149, .55); }
+.tft-slot.makes:not(.on) img { opacity: 1; filter: none; }

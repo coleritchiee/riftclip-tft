@@ -147,7 +147,7 @@ function linesHeader() {
   if (group.id === "play") {
     const inv = lines.inv;
     const n = inv.components.length + inv.items.length + inv.units.length + inv.augments.length + inv.conditions.length;
-    actions.push(h("button", { class: "primary", disabled: !d || !(n + inv.contested.length), title: "Clear what you have for a new game", onclick: () => { changeInv((i) => { i.components = []; i.items = []; i.units = []; i.augments = []; i.conditions = []; i.contested = []; }); lines.detail = null; lines.showHold = false; } }, "New game"));
+    actions.push(h("button", { class: "primary", disabled: !d || !(n + inv.contested.length), title: "Clear what you have for a new game", onclick: () => { changeInv((i) => { i.components = []; i.items = []; i.units = []; i.augments = []; i.conditions = []; i.contested = []; i.crafted = []; }); lines.detail = null; lines.showHold = false; } }, "New game"));
   }
   return h("header", { class: "tft-head" },
     h("div", { class: "tft-head-top" },
@@ -269,11 +269,42 @@ function pickSection(title, count, hint, ...body) {
 }
 
 /** An icon button with a count badge: click adds, right-click removes one. */
+/** Whether the components held include an item's recipe. */
+function holdsRecipe(inv, item) {
+  if (item.recipe.length !== 2) return false;
+  const [a, b] = item.recipe;
+  const n = (c) => inv.components.filter((x) => x === c).length;
+  return a === b ? n(a) >= 2 : n(a) >= 1 && n(b) >= 1;
+}
+
+/** A completed item: made from the components held when they're there
+ * (they're used up, and come back if it's removed again), else just added. */
+function addItem(inv, item) {
+  if (holdsRecipe(inv, item)) {
+    item.recipe.forEach((c) => removeOne(inv.components, c));
+    inv.crafted = [...(inv.crafted || []), [item.api, ...item.recipe]];
+    toast(`Made ${item.name} from ${item.recipe.map(itemName).join(" + ")}.`);
+  }
+  inv.items.push(item.api);
+}
+
+function removeItem(inv, api) {
+  removeOne(inv.items, api);
+  const made = inv.crafted || [];
+  const i = made.map((m) => m[0]).lastIndexOf(api);
+  if (i >= 0) {
+    inv.components.push(...made[i].slice(1));
+    made.splice(i, 1);
+  }
+}
+
 function countSlot(item, list, n) {
+  const makes = list === "items" && holdsRecipe(lines.inv, item);
   return h("button", {
-    class: "tft-slot" + (n ? " on" : ""), title: `${item.name}${n ? ` (${n})` : ""}`,
-    onclick: () => changeInv((inv) => inv[list].push(item.api)),
-    oncontextmenu: (e) => { e.preventDefault(); changeInv((inv) => removeOne(inv[list], item.api)); },
+    class: "tft-slot" + (n ? " on" : "") + (makes ? " makes" : ""),
+    title: `${item.name}${n ? ` (${n})` : ""}${makes ? ` · click to make it from your ${item.recipe.map(itemName).join(" + ")}` : ""}`,
+    onclick: () => changeInv((inv) => (list === "items" ? addItem(inv, item) : inv[list].push(item.api))),
+    oncontextmenu: (e) => { e.preventDefault(); changeInv((inv) => (list === "items" ? removeItem(inv, item.api) : removeOne(inv[list], item.api))); },
   }, tftImg(item.icon, item.name), n ? h("span", { class: "n" }, n) : null);
 }
 
@@ -305,7 +336,7 @@ function craftablePicker() {
   const counts = countsOf(lines.inv.items);
   const held = craftable.filter((i) => counts[i.api]).length;
   const rows = comps.map((c, ci) => craftable.filter((i) => key(i)[0] === ci)).filter((r) => r.length);
-  return pickSection("Completed items", held ? lines.inv.items.filter((a) => craftable.some((i) => i.api === a)).length : 0, "click adds · right-click removes",
+  return pickSection("Completed items", held ? lines.inv.items.filter((a) => craftable.some((i) => i.api === a)).length : 0, "click adds (using your components when you have them) · right-click removes",
     h("div", { class: "tft-craft" }, rows.map((row) => h("div", { class: "row" },
       itemIco(row[0].recipe.find((r) => key(row[0])[0] === order.get(r)), "sm comp"),
       h("span", { class: "arrow" }, "›"),
@@ -390,7 +421,7 @@ function havePanel() {
     h("div", { class: "tft-have-head" },
       h("h3", {}, "What you have"),
       total ? h("span", { class: "cnt" }, total) : null,
-      h("button", { class: "ghost", disabled: !total, onclick: () => changeInv((i) => { i.components = []; i.items = []; i.units = []; i.augments = []; i.conditions = []; }) }, "Clear")),
+      h("button", { class: "ghost", disabled: !total, onclick: () => changeInv((i) => { i.components = []; i.items = []; i.units = []; i.augments = []; i.conditions = []; i.crafted = []; }) }, "Clear")),
     h("div", { class: "tft-have-body" },
       componentsPicker(),
       craftablePicker(),
