@@ -25,8 +25,11 @@ pub struct Choice {
     pub buy_xp: bool,
     /// Items slammed now (each uses two components).
     pub slams: u32,
-    /// Units sold (pool indices) to reach the interest step.
+    /// Units sold (pool indices): to reach the interest step, or the sack
+    /// sell-down.
     pub sold: Vec<usize>,
+    /// The sold units were the sack sell-down (lose streak).
+    pub sack: bool,
     pub gold: u32,
     pub level: u8,
     pub strength: f64,
@@ -43,28 +46,48 @@ pub fn decide(rules: &Rules, model: &Model, pool: &Pool, player: &Player, kit: K
     for plan in [Plan::WinStreak, Plan::LoseStreak, Plan::Flexible] {
         for buy_xp in [false, true] {
             for slams in 0..=kit.components / 2 {
-                for sell_down in [false, true] {
+                // 0: sell nothing; 1: sell the weakest singles up to the next
+                // interest step; 2 (lose streak only): the sack sell-down,
+                // every single that isn't half of a pair, so the gold banks now
+                // and interest starts sooner.
+                for sell_mode in 0..3u8 {
+                    if sell_mode == 2 && plan != Plan::LoseStreak {
+                        continue;
+                    }
                     let mut p = player.clone();
                     let mut pool = pool.clone();
                     if buy_xp && p.buy_xp(rules).is_err() {
                         continue;
                     }
-                    // Sell the weakest singles to reach the next interest step.
                     let mut sold = Vec::new();
-                    if sell_down {
-                        let target = (p.gold / rules.interest_step + 1) * rules.interest_step;
-                        while p.gold < target && p.units.len() > 2 {
-                            let Some((i, _)) = p.units.iter().enumerate().filter(|(_, o)| o.stars == 1).min_by(|a, b| power[a.1.unit].total_cmp(&power[b.1.unit])) else { break };
-                            sold.push(p.units[i].unit);
-                            p.sell(&mut pool, i);
+                    let single = |p: &Player, i: usize| p.units[i].stars == 1 && p.units.iter().filter(|x| x.unit == p.units[i].unit && x.stars == 1).count() == 1;
+                    match sell_mode {
+                        1 => {
+                            let target = (p.gold / rules.interest_step + 1) * rules.interest_step;
+                            while p.gold < target && p.units.len() > 2 {
+                                let Some((i, _)) = p.units.iter().enumerate().filter(|(_, o)| o.stars == 1).min_by(|a, b| power[a.1.unit].total_cmp(&power[b.1.unit])) else { break };
+                                sold.push(p.units[i].unit);
+                                p.sell(&mut pool, i);
+                            }
+                            if p.gold < target {
+                                continue;
+                            }
                         }
-                        if p.gold < target {
-                            continue;
+                        2 => {
+                            while p.units.len() > 1 {
+                                let Some(i) = (0..p.units.len()).filter(|&i| single(&p, i)).min_by(|&a, &b| power[p.units[a].unit].total_cmp(&power[p.units[b].unit])) else { break };
+                                sold.push(p.units[i].unit);
+                                p.sell(&mut pool, i);
+                            }
+                            if sold.is_empty() {
+                                continue;
+                            }
                         }
+                        _ => {}
                     }
                     let strength = crate::stage1::board_strength(&p, power, typical) + slams as f64 * kit.slam_strength;
                     let start = Start { gold: p.gold, hp: kit.hp, level: p.level, strength, components: kit.components - slams * 2 };
-                    out.push(Choice { plan, buy_xp, slams, sold, gold: p.gold, level: p.level, strength, placement: evaluate(rules, model, start, plan, futures, seed), behind: 0.0 });
+                    out.push(Choice { plan, buy_xp, slams, sold, sack: sell_mode == 2, gold: p.gold, level: p.level, strength, placement: evaluate(rules, model, start, plan, futures, seed), behind: 0.0 });
                 }
             }
         }
@@ -104,8 +127,11 @@ mod tests {
         assert!(!c.is_empty());
         assert_eq!(c[0].behind, 0.0);
         assert!(c.windows(2).all(|w| w[0].placement <= w[1].placement));
-        // Selling down reached the interest step.
-        assert!(c.iter().filter(|x| !x.sold.is_empty()).all(|x| x.gold >= 10));
+        // Selling reached the interest step (the sack may sell more).
+        assert!(c.iter().filter(|x| !x.sold.is_empty() && !x.sack).all(|x| x.gold >= 10));
+        // The sack sell-down exists only for the lose streak, and keeps the 2-star.
+        assert!(c.iter().filter(|x| x.sack).all(|x| x.plan == Plan::LoseStreak && !x.sold.contains(&0)));
+        assert!(c.iter().any(|x| x.sack && x.sold.len() == 2));
         // Buying XP took level 3 (2 XP) to 4.
         assert!(c.iter().filter(|x| x.buy_xp).all(|x| x.level == 4));
     }
