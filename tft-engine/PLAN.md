@@ -4,7 +4,7 @@ Lives in `tft-engine/` in the Riftclip repository. It's a separate tool, not par
 
 A low-depth decision engine that plays the opening for expected value, not raw strength: stage 1 buys and sells, the first carousel, 2-1 item slams, leveling, rolling, the board to field, and the stage 2 plan. Sacking stage 2 or banking for interest has to win when it's correct.
 
-Status: plan. Values marked **[verify]** are my best knowledge of recent sets and must be checked against the live Set 19 before use.
+Status: research phase. Values marked **[verify]** are being checked in [research/set19-rules.md](research/set19-rules.md): shop odds, pool and XP are confirmed for 19.1; streak gold, player damage and stage 1 income are still open.
 
 ---
 
