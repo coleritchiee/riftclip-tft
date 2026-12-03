@@ -218,6 +218,26 @@ If "sack everything" ever comes out ahead, the model is wrong, not the strategy:
 3. **HP is non-linear.** The value includes P(eliminated before stage 5) and P(top 4) as explicit parts, not just "HP as a feature". 20 HP at 3-2 is worth far less than half of 40.
 4. **Planned sacks are finite.** The lose-streak plan is "lose stage 2, then stabilise at 3-2 or 3-5", with the roll-down timing part of the plan. There is no "keep losing" plan; a policy that never stabilises is only used as a sanity test.
 
+### 4.2 First findings from the simulator (placeholder curves)
+
+Running the forecast with placeholder curves (`sim/src/rollout.rs`, calibrated so a typical opening places about 4.5):
+
+| Opening | Win streak | Lose streak | Flexible | Permanent sack |
+|---|---|---|---|---|
+| Typical (strength 1.0) | 4.47 | 5.42 | 4.47 | 6.69 |
+| Strong (1.5) | 3.76 | 5.16 | 3.76 | 6.63 |
+| Weak (0.65) | 5.38 | 5.61 | 5.38 | 6.71 |
+
+- **A permanent sack is clearly worst everywhere,** as it should be.
+- **Two things were needed before sacking could compete at all:**
+  - *Winning costs money:* a win-streaker levels and rolls and keeps back only `streak_keep` gold.
+  - *Carousel priority:* each stage 2 loss adds a little strength at 2-4.
+
+  Without these, a lose streak was the win streak minus the win gold, so it could never be right.
+- **An opening's edge has to fade:** it halves each stage (`carry`). Otherwise a weak stage 2 board was doomed for the whole game.
+- **The deciding unknown is how much strength banked gold buys at 3-2** (`per_gold`, stages 3 and 4), against the HP the sack costs. With the placeholders, the sack is competitive for weak openings but not yet best. The VOD data has to measure that conversion and the real carousel value before the engine can say when sacking is correct.
+- **Flexible equals the win streak at 10 gold;** the plans only split at higher gold. Plan definitions need refining once there's data.
+
 **Sanity checks** (part of the test suite; the model fails them → don't use it):
 - A permanent-sack policy must score worse than every normal plan in at least 95% of sampled starting states.
 - Lose-streak value must drop sharply as HP at 2-1 falls (for example after a bad stage 1 or an augment that costs HP).
