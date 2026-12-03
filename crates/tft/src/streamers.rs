@@ -74,6 +74,9 @@ pub struct Observation {
     /// streak.
     #[serde(default)]
     pub streak: Option<i32>,
+    /// Gold shown by the shop.
+    #[serde(default)]
+    pub gold: Option<u32>,
 }
 
 impl Observation {
@@ -135,6 +138,13 @@ pub struct VodGame {
     pub max_win: u32,
     #[serde(default)]
     pub max_loss: u32,
+    /// Stage 2 and 3 rounds won or lost, from how the streak changed: (stage,
+    /// round, won). For fitting the opening engine (tft-engine).
+    #[serde(default)]
+    pub rounds: Vec<(u8, u8, bool)>,
+    /// Gold seen at each stage-round (the first reading).
+    #[serde(default)]
+    pub gold: Vec<((u8, u8), u32)>,
     /// The tftflow opener it is closest to, if any.
     pub opener: Option<String>,
     /// Packages whose traits the opener has.
@@ -520,6 +530,8 @@ pub fn summarize(game: &[Observation], data: &Dataset, analysis: Option<&Analysi
         streak: streak_kind(game).map(|(k, _, _)| k.to_string()),
         max_win: streak_kind(game).map_or(0, |(_, w, _)| w),
         max_loss: streak_kind(game).map_or(0, |(_, _, l)| l),
+        rounds: round_results(game),
+        gold: gold_by_round(game),
         opener_traits,
         opener_units,
         opener_units_exact,
@@ -553,6 +565,59 @@ pub fn streak_kind(game: &[Observation]) -> Option<(&'static str, u32, u32)> {
         "mixed"
     };
     Some((kind, w, l))
+}
+
+/// Rounds won and lost, from the streak between consecutive stage-rounds
+/// (stages 2 and 3): a win streak growing (or a loss streak turning into a
+/// win streak of 1) is a win; the reverse a loss. Rounds where the streak
+/// wasn't read on both sides are left out.
+pub fn round_results(game: &[Observation]) -> Vec<(u8, u8, bool)> {
+    // The last streak seen in each stage-round.
+    let mut by: Vec<((u8, u8), i32)> = Vec::new();
+    for o in game {
+        let (Some(s), Some(k)) = (o.stage, o.streak) else { continue };
+        if !(2..=3).contains(&s.0) {
+            continue;
+        }
+        match by.last_mut() {
+            Some((ls, lk)) if *ls == s => *lk = k,
+            _ => by.push((s, k)),
+        }
+    }
+    let mut out = Vec::new();
+    for w in by.windows(2) {
+        let ((_, a), (s, b)) = (w[0], w[1]);
+        let won = if b > 0 && (b == a + 1 || (a < 0 && b == 1)) {
+            Some(true)
+        } else if b < 0 && (b == a - 1 || (a > 0 && b == -1)) {
+            Some(false)
+        } else {
+            None
+        };
+        // The result belongs to the round before the new reading.
+        if let Some(won) = won {
+            out.push((s.0, s.1, won));
+        }
+    }
+    out
+}
+
+/// The gold read at each stage-round (the first reading of it).
+pub fn gold_by_round(game: &[Observation]) -> Vec<((u8, u8), u32)> {
+    let mut out: Vec<((u8, u8), u32)> = Vec::new();
+    for o in game {
+        if let (Some(s), Some(g)) = (o.stage, o.gold) {
+            if !out.iter().any(|(x, _)| *x == s) {
+                out.push((s, g));
+            }
+        }
+    }
+    out
+}
+
+/// The gold in recognised text: the first whole number 0-999.
+pub fn parse_gold(text: &str) -> Option<u32> {
+    text.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty() && p.len() <= 3)?.parse().ok()
 }
 
 /// When each level was first seen, from frames where both the stage and
@@ -1071,6 +1136,20 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn rounds_and_gold_from_readings() {
+        let o = |stage: (u8, u8), streak: i32, gold: u32| Observation { stage: Some(stage), streak: Some(streak), gold: Some(gold), ..Default::default() };
+        // W, W, L, L, then a win.
+        let g = vec![o((2, 1), 1, 4), o((2, 2), 2, 9), o((2, 2), 2, 10), o((2, 3), 3, 14), o((2, 5), -1, 20), o((2, 6), -2, 26), o((3, 1), 1, 33)];
+        assert_eq!(round_results(&g), vec![(2, 2, true), (2, 3, true), (2, 5, false), (2, 6, false), (3, 1, true)]);
+        assert_eq!(gold_by_round(&g)[1], ((2, 2), 9));
+        assert_eq!(parse_gold("💰 23"), Some(23));
+        assert_eq!(parse_gold("gold"), None);
+        // A misread jump isn't a result.
+        let bad = vec![o((2, 1), 1, 0), o((2, 2), 4, 0)];
+        assert!(round_results(&bad).is_empty());
     }
 
     #[test]

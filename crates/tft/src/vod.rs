@@ -30,6 +30,13 @@ pub struct VodLayout {
     /// The streak badge by the gold (a flame for wins, ice for losses).
     #[serde(default = "default_streak")]
     pub streak: Rect,
+    /// The gold count by the shop.
+    #[serde(default = "default_gold")]
+    pub gold: Rect,
+}
+
+fn default_gold() -> Rect {
+    VodLayout::default().gold
 }
 
 fn default_streak() -> Rect {
@@ -38,7 +45,7 @@ fn default_streak() -> Rect {
 
 impl Default for VodLayout {
     fn default() -> Self {
-        VodLayout { stage: (0.36, 0.0, 0.14, 0.045), traits: (0.0, 0.17, 0.15, 0.6), level: (0.15, 0.815, 0.1, 0.045), placement: (0.3, 0.2, 0.4, 0.45), streak: (0.5, 0.8, 0.06, 0.05) }
+        VodLayout { stage: (0.36, 0.0, 0.14, 0.045), traits: (0.0, 0.17, 0.15, 0.6), level: (0.15, 0.815, 0.1, 0.045), placement: (0.3, 0.2, 0.4, 0.45), streak: (0.5, 0.8, 0.06, 0.05), gold: (0.44, 0.805, 0.06, 0.045) }
     }
 }
 
@@ -286,6 +293,8 @@ pub fn watch_window(
             read_panel(&mut o, &ocr.text(&px, cw, ch)?, data);
             let (px, cw, ch) = crop(&frame, w, h, layout.streak);
             o.streak = read_streak(&px, cw, ch, ocr);
+            let (px, cw, ch) = crop(&frame, w, h, layout.gold);
+            o.gold = ocr.text(&px, cw, ch).ok().as_deref().and_then(crate::streamers::parse_gold);
         }
         let done = o.when().is_some_and(|s| s >= until);
         obs.push(o);
@@ -546,7 +555,7 @@ mod tests {
     struct Script(Vec<&'static str>, usize);
     impl Ocr for Script {
         fn text(&mut self, _: &[u8], w: u32, _: u32) -> Result<String, String> {
-            // The streak badge's crops (6% of 1920 wide; 160 from a file) aren't scripted.
+            // The streak and gold crops (6% of 1920 wide; 160 from a file) aren't scripted.
             if w == 115 || w == 160 {
                 return Ok(String::new());
             }

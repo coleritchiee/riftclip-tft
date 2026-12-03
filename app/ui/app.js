@@ -1967,7 +1967,7 @@ function renderSettings(info) {
       field("VOD stream tool", "yt-dlp.exe or streamlink.exe, installed by you. Riftclip asks it for a VOD's video address, then ffmpeg reads single frames from each game's early stages; the broadcast is not downloaded or kept. Mind Twitch's terms for the channels you watch.", h("input", { type: "text", id: "s-stream-tool", value: s.tft_stream_tool || "", placeholder: "C:\\Tools\\yt-dlp.exe" })),
       h("div", { class: "field stack" },
         h("label", { class: "name" }, "Video layout (% of the picture)", h("span", { class: "hint" }, "Where a VOD shows the stage label, the trait panel (keep the whole list, inactive traits too: the units are worked out from it) the level above the shop, the streak badge by the gold, and where the placement shows as a game ends (left, top, width, height). The defaults fit a game that fills the picture; a streamer's layout with a camera or a smaller game needs others.")),
-        [["stage", "Stage"], ["traits", "Traits"], ["level", "Level"], ["placement", "Placing"], ["streak", "Streak"]].map(([k, l]) => h("span", { class: "shop-nums" }, h("b", { class: "small", style: "width:48px" }, l),
+        [["stage", "Stage"], ["traits", "Traits"], ["level", "Level"], ["placement", "Placing"], ["streak", "Streak"], ["gold", "Gold"]].map(([k, l]) => h("span", { class: "shop-nums" }, h("b", { class: "small", style: "width:48px" }, l),
           [0, 1, 2, 3].map((i) => h("label", {}, ["left", "top", "width", "height"][i], " ", num(`s-vod-${k}-${i}`, (((s["tft_vod_" + k] || [])[i] || 0) * 100).toFixed(1), 0, 100, 0.1))))))),
     card("Hotkey and tools",
       field("Mark a moment while playing", "Adds a marker to the timeline. Examples: F9, Ctrl+F8, Alt+M.", h("input", { type: "text", id: "s-mark", value: s.hotkeys.mark })),
@@ -2007,6 +2007,7 @@ $("settings-form").addEventListener("submit", async (e) => {
   s.tft_vod_level = [0, 1, 2, 3].map((i) => Number($(`s-vod-level-${i}`).value) / 100);
   s.tft_vod_placement = [0, 1, 2, 3].map((i) => Number($(`s-vod-placement-${i}`).value) / 100);
   s.tft_vod_streak = [0, 1, 2, 3].map((i) => Number($(`s-vod-streak-${i}`).value) / 100);
+  s.tft_vod_gold = [0, 1, 2, 3].map((i) => Number($(`s-vod-gold-${i}`).value) / 100);
   s.tft_shop = Object.fromEntries(["x", "y", "step", "width", "height"].map((k) => [k, Number($("s-shop-" + k).value) / 100]));
   s.riot_id = $("s-riot-id").value.trim();
   s.riot_platform = $("s-riot-platform").value;
