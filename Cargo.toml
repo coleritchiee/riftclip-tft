@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/league", "crates/tft", "crates/library", "crates/recorder", "crates/engine", "crates/proto", "crates/overlay", "app/src-tauri"]
-default-members = ["crates/league", "crates/tft", "crates/library", "crates/recorder", "crates/engine", "crates/proto", "crates/overlay", "app/src-tauri"]
+members = ["crates/league", "crates/tft", "crates/library", "crates/recorder", "crates/engine", "crates/proto", "crates/overlay", "app/src-tauri", "tft-engine/sim"]
+default-members = ["crates/league", "crates/tft", "crates/library", "crates/recorder", "crates/engine", "crates/proto", "crates/overlay", "app/src-tauri", "tft-engine/sim"]
 
 [workspace.package]
 edition = "2021"

@@ -1,0 +1,9 @@
+[package]
+name = "tft-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rules simulator for the TFT opening engine: shops, pool, economy, XP, streaks, damage."
+
+[dependencies]
+serde.workspace = true
