@@ -1,0 +1,143 @@
+//! Fitting the forecast's curves on VOD data (PLAN phase 4).
+//!
+//! From each read game: its stage 2 board (the opener's units, scored with
+//! the same unit power as the simulator) and the stage 2 rounds it won and
+//! lost (from the streak). A logistic fit of win against strength gives the
+//! stage 2 win curve; its midpoint is the lobby's typical strength, its
+//! slope the steepness. And games' real placements by early streak (win,
+//! loss, mixed) check the plans' forecasts.
+
+use crate::rollout::Model;
+
+/// One stage 2 round: the board's strength (typical 2-1 board = 1.0) and
+/// whether it won.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RoundObs {
+    pub strength: f64,
+    pub won: bool,
+}
+
+/// A fitted logistic `p = 1 / (1 + exp(-slope * (strength - mid)))`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WinCurve {
+    pub mid: f64,
+    pub slope: f64,
+    pub n: usize,
+    /// Average log loss on the data (lower is better; 0.693 is a coin flip).
+    pub log_loss: f64,
+}
+
+/// Fit the win curve by Newton's method (two parameters, a handful of steps).
+pub fn fit_win_curve(obs: &[RoundObs]) -> Option<WinCurve> {
+    if obs.len() < 20 || obs.iter().all(|o| o.won) || obs.iter().all(|o| !o.won) {
+        return None;
+    }
+    // Parameters a + b x, from a = 0, b = 1 (x = strength).
+    let (mut a, mut b) = (0.0f64, 1.0f64);
+    for _ in 0..50 {
+        let (mut ga, mut gb, mut haa, mut hab, mut hbb) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for o in obs {
+            let p = 1.0 / (1.0 + (-(a + b * o.strength)).exp());
+            let y = if o.won { 1.0 } else { 0.0 };
+            let w = p * (1.0 - p);
+            ga += y - p;
+            gb += (y - p) * o.strength;
+            haa += w;
+            hab += w * o.strength;
+            hbb += w * o.strength * o.strength;
+        }
+        // A little ridge for stability.
+        haa += 1e-6;
+        hbb += 1e-6;
+        let det = haa * hbb - hab * hab;
+        if det.abs() < 1e-12 {
+            break;
+        }
+        let da = (hbb * ga - hab * gb) / det;
+        let db = (haa * gb - hab * ga) / det;
+        a += da;
+        b += db;
+        if da.abs() + db.abs() < 1e-9 {
+            break;
+        }
+    }
+    if b <= 0.0 {
+        return None;
+    }
+    let log_loss = obs
+        .iter()
+        .map(|o| {
+            let p = (1.0 / (1.0 + (-(a + b * o.strength)).exp())).clamp(1e-9, 1.0 - 1e-9);
+            -(if o.won { p.ln() } else { (1.0 - p).ln() })
+        })
+        .sum::<f64>()
+        / obs.len() as f64;
+    Some(WinCurve { mid: -a / b, slope: b, n: obs.len(), log_loss })
+}
+
+impl WinCurve {
+    /// Put the fitted stage 2 curve into the model. `Model::p_win` is
+    /// sigmoid((s / lobby - 1) * steepness * 2), so lobby = mid and
+    /// steepness = slope * mid / 2. Later stages keep their ratio to stage 2.
+    pub fn apply(&self, mut m: Model) -> Model {
+        let scale = self.mid / m.lobby[0];
+        for l in &mut m.lobby {
+            *l *= scale;
+        }
+        m.steepness = self.slope * self.mid / 2.0;
+        m
+    }
+}
+
+/// Real placements by early streak (from VOD games with a placement read).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StreakPlacements {
+    /// (games, average placement) for win streaks, loss streaks, mixed.
+    pub win: (u32, f64),
+    pub loss: (u32, f64),
+    pub mixed: (u32, f64),
+}
+
+pub fn placements_by_streak(games: &[(Option<&str>, u32)]) -> StreakPlacements {
+    let avg = |k: &str| {
+        let v: Vec<u32> = games.iter().filter(|(s, _)| *s == Some(k)).map(|(_, p)| *p).collect();
+        (v.len() as u32, if v.is_empty() { 0.0 } else { v.iter().sum::<u32>() as f64 / v.len() as f64 })
+    };
+    StreakPlacements { win: avg("win"), loss: avg("loss"), mixed: avg("mixed") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Rng;
+
+    #[test]
+    fn recovers_a_known_curve() {
+        // True curve: mid 1.2, slope 4.
+        let mut rng = Rng::new(5);
+        let obs: Vec<RoundObs> = (0..4000)
+            .map(|_| {
+                let s = 0.4 + rng.below(1600) as f64 / 1000.0;
+                let p = 1.0 / (1.0 + (-(4.0 * (s - 1.2))).exp());
+                RoundObs { strength: s, won: rng.chance(p) }
+            })
+            .collect();
+        let c = fit_win_curve(&obs).unwrap();
+        assert!((c.mid - 1.2).abs() < 0.05 && (c.slope - 4.0).abs() < 0.4, "{c:?}");
+        assert!(c.log_loss < 0.69);
+        // Into the model: p_win at the midpoint is a coin flip.
+        let m = c.apply(Model::default());
+        assert!((m.p_win(c.mid, 2) - 0.5).abs() < 1e-9);
+        assert!((m.p_win(1.6, 2) - 1.0 / (1.0 + (-(c.slope * (1.6 - c.mid))).exp())).abs() < 1e-9);
+        // Too little or one-sided data: no fit.
+        assert!(fit_win_curve(&obs[..10]).is_none());
+        assert!(fit_win_curve(&[RoundObs { strength: 1.0, won: true }; 50]).is_none());
+    }
+
+    #[test]
+    fn placements_split_by_streak() {
+        let g = [(Some("win"), 2), (Some("win"), 4), (Some("loss"), 5), (None, 1), (Some("mixed"), 6)];
+        let p = placements_by_streak(&g);
+        assert_eq!((p.win, p.loss.0, p.mixed.0), ((2, 3.0), 1, 1));
+    }
+}

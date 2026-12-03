@@ -13,5 +13,11 @@ Status: phase 1 (rules simulator) in progress.
   - `rollout.rs`: the coarse forecast from 2-1 into stage 4 for the win-streak, lose-streak and flexible plans, with knockouts placed by the lobby's elimination curve. Board strength, win chances, gold-to-strength and the end value are placeholder curves until fitted on VOD data. Includes the PLAN §4.1 test: a permanent sack must lose to every real plan in at least 95% of starts (it passes).
   - `stage1.rs`: stage 1 from the carousel through three shops. A tunable buy rule (unit power + line value + pair bonus, mind the interest target), selling down to an interest step, and a board-strength score.
   - `search.rs`: the 2-1 decision. Every combination of plan × buy XP × slam or hold × sell down to an interest step, scored by expected placement over the same sampled futures, best first with how far behind each alternative is.
-- Run the tests: `cargo test -p tft-sim` (16 tests). See PLAN §4.2 for what the placeholder model shows so far.
-- Next: feed real unit power and line value from the `tft` crate; add gold, HP and round results to the VOD reader; fit the curves (PLAN phases 3-4).
+  - `data.rs`: real set data in. The pool, unlocked units and each unit's opening power (cost × tier-list tier) come from the `tft` crate's dataset, and line value from its stage 1 hold plan.
+  - `fit.rs`: fitting on VOD data. A logistic stage 2 win curve (board strength against round results read from the streak) goes into the model, plus real placements by early streak to check the forecasts.
+- Tools:
+  - `cargo run -p tft-sim --example opening -- dataset.json [seed] [component ...]` plays a stage 1 on real Set 19 data and prints the ranked 2-1 options.
+  - `cargo run -p tft-sim --example fit -- dataset.json streamers.json` fits on read VODs (both files from Riftclip's `tftflow` folder) and compares forecasts with real placements.
+- Run the tests: `cargo test -p tft-sim` (19 tests).
+- The VOD reader (crates/tft) now also reads gold, and each stage 2-3 round's result from the streak badge (`VodGame.rounds`, `VodGame.gold`): the training data. See PLAN §4.2 for what the placeholder model shows so far.
+- Next: run the VOD reader on real Set 19 VODs (on a Windows PC), then `fit`. Still to fit once there's data: how much strength gold buys after 3-2, the carousel value, and the end-of-forecast value (needs HP: reading it is the next reader addition).
