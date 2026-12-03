@@ -506,3 +506,4 @@ mod tests {
         assert_eq!(opening_rounds().iter().filter(|(s, k)| s.0 == 2 && *k == RoundKind::Pvp).count(), 5, "five stage 2 PvP rounds: a 5-streak");
     }
 }
+pub mod rollout;
