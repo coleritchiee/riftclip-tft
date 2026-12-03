@@ -7,3 +7,8 @@ description = "Rules simulator for the TFT opening engine: shops, pool, economy,
 
 [dependencies]
 serde.workspace = true
+# Set data, unit power and line ranking (no network client needed).
+tft = { path = "../../crates/tft", default-features = false }
+
+[dev-dependencies]
+serde_json.workspace = true

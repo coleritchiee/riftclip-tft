@@ -83,7 +83,10 @@ pub fn shop_turn(rules: &Rules, pool: &mut Pool, p: &mut Player, shop: &[Option<
         // Completing a 2★ is always worth it; otherwise mind the gold target.
         let completes = p.units.iter().filter(|o| o.unit == u && o.stars == 1).count() >= 2;
         let after = p.gold.saturating_sub(cost) + income_left;
-        if v >= policy.buy_at && (completes || after >= policy.keep || rounds_left > 1) && p.buy(rules, pool, u).is_ok() {
+        // Fill the board first: any reasonable unit while it isn't full.
+        let filling = p.units.len() < p.level as usize;
+        let bar = if filling { policy.buy_at * 0.5 } else { policy.buy_at };
+        if v >= bar && (completes || filling || after >= policy.keep || rounds_left > 1) && p.buy(rules, pool, u).is_ok() {
             bought.push(u);
         }
     }
@@ -91,7 +94,7 @@ pub fn shop_turn(rules: &Rules, pool: &mut Pool, p: &mut Player, shop: &[Option<
 }
 
 /// Sell the least valuable singles until the gold target is met (at the end
-/// of stage 1), never breaking a pair.
+/// of stage 1), never breaking a pair or going below a full board.
 pub fn sell_to_target(pool: &mut Pool, p: &mut Player, power: &[f64], line: &[f64], policy: &Policy) {
     while p.gold < policy.keep {
         let worst = p
@@ -101,9 +104,10 @@ pub fn sell_to_target(pool: &mut Pool, p: &mut Player, power: &[f64], line: &[f6
             .filter(|(_, o)| o.stars == 1 && p.units.iter().filter(|x| x.unit == o.unit && x.stars == 1).count() == 1)
             .map(|(i, o)| (i, power[o.unit] + line[o.unit] * policy.line_weight))
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        // Keep at least two units to field.
+        // Never below a full board for the level: a board is worth more than
+        // one interest gold going into 2-1.
         match worst {
-            Some((i, _)) if p.units.len() > 2 => {
+            Some((i, _)) if p.units.len() > p.level as usize => {
                 p.sell(pool, i);
             }
             _ => break,
@@ -194,13 +198,16 @@ mod tests {
             let taken: u32 = pool0.left.iter().zip(&pool.left).map(|(a, b)| a - b).sum();
             assert_eq!(held, taken, "seed {seed}");
             assert!(p.level >= 2 && p.units.len() <= p.room(&r));
+            // A full board (or as many units as bought) going into 2-1.
+            assert!(p.units.len() >= (p.level as usize).min(3) || p.gold < pol.keep, "seed {seed}: {:?}", p.units);
             total_gold += p.gold;
             if p.gold >= pol.keep {
                 kept_target += 1;
             }
         }
-        // Mostly enters 2-1 at an interest step, with some gold spent on units.
-        assert!(kept_target * 10 >= n * 6, "{kept_target}/{n}");
+        // At least half the time it enters 2-1 at an interest step, after
+        // filling the board (the board comes first).
+        assert!(kept_target * 2 >= n, "{kept_target}/{n}");
         assert!((total_gold as f64 / n as f64) < 20.0);
     }
 
