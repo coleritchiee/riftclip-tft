@@ -196,6 +196,10 @@ pub struct AppSettings {
     pub overlay: OverlaySettings,
     pub replay: ReplaySettings,
     pub cloud: CloudSettings,
+    /// Which audio recordings take: "game" (League only), "game_and_discord"
+    /// (League and Discord voice, mixed) or "everything" (all the computer
+    /// plays, except Riftclip).
+    pub audio_source: String,
     /// In Teamfight Tactics, mark roll-downs (bursts of D presses) and XP
     /// buys (F pressed more than once in a row) on the timeline.
     pub tft_key_marks: bool,
@@ -283,6 +287,7 @@ impl Default for AppSettings {
             overlay: OverlaySettings::default(),
             replay: ReplaySettings::default(),
             cloud: CloudSettings::default(),
+            audio_source: "game".into(),
             tft_key_marks: true,
             riot_api_key: String::new(),
             riot_id: String::new(),

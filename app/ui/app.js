@@ -2391,7 +2391,9 @@ function renderSettings(info) {
       field("Start Riftclip when I sign in to Windows", "It waits in the tray, so games are recorded without opening it.", check("s-autostart", s.start_with_windows)),
       field("Record matches automatically", "Starts when the game has loaded and stops when it ends.", check("s-record", s.record_enabled)),
       field("Frame rate", null, fps),
-      field("Video quality (Mbps)", "Higher looks better and uses more disk. 20 Mbps is about 9 GB per hour.", num("s-bitrate", s.bitrate_kbps / 1000, 1, 100, 1))),
+      field("Video quality (Mbps)", "Higher looks better and uses more disk. 20 Mbps is about 9 GB per hour.", num("s-bitrate", s.bitrate_kbps / 1000, 1, 100, 1)),
+      field("Audio", "What the recording hears. League + Discord mixes your voice chat in (just League when Discord isn't running). All computer audio takes everything you hear, except Riftclip itself. Applies from the next recording.",
+        h("select", { id: "s-audio-source" }, [["game", "League only"], ["game_and_discord", "League + Discord"], ["everything", "All computer audio"]].map(([v, l]) => h("option", { value: v, selected: (s.audio_source || "game") === v }, l))))),
     card("Appearance",
       field("Theme", "How the window looks. Shown right away; Save keeps it.",
         h("select", { id: "s-theme", onchange: (e) => applyTheme(e.target.value) },
@@ -2508,6 +2510,7 @@ $("settings-form").addEventListener("submit", async (e) => {
   s.archive_dir = $("s-archive").value.trim().replace(/^"|"$/g, "") || null;
   s.fps = n("s-fps");
   s.bitrate_kbps = Math.round(n("s-bitrate") * 1000);
+  s.audio_source = $("s-audio-source").value;
   s.auto_clips = { ...s.auto_clips, enabled: $("s-auto").checked, kills: $("s-kills").checked, deaths: $("s-deaths").checked, assists: $("s-assists").checked, objectives: $("s-objectives").checked, pad_before: n("s-before"), pad_after: n("s-after") };
   s.keep_recent_recordings = Math.round(n("s-keep"));
   s.retention_days = Math.round(n("s-days"));

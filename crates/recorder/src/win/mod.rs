@@ -80,7 +80,17 @@ pub(crate) fn start(target: &Target, output: &Path, settings: &Settings) -> Resu
     // Open the audio device before the encoder so we know whether the file
     // gets an audio track.
     let (pending_audio, audio_error) = if settings.audio {
-        match audio::AudioThread::open(found.pid) {
+        let sources = match settings.audio_source {
+            crate::AudioSource::Game => vec![audio::Loopback { pid: found.pid, include: true }],
+            crate::AudioSource::GameAndDiscord => {
+                let mut v = vec![audio::Loopback { pid: found.pid, include: true }];
+                v.extend(discord_roots().into_iter().map(|pid| audio::Loopback { pid, include: true }));
+                v
+            }
+            // Everything except Riftclip itself (so its own sounds stay out).
+            crate::AudioSource::Everything => vec![audio::Loopback { pid: std::process::id(), include: false }],
+        };
+        match audio::AudioThread::open(sources) {
             Ok(a) => (Some(a), None),
             Err(e) => (None, Some(e)),
         }
@@ -144,3 +154,27 @@ impl Recording {
         Ok(stats)
     }
 }
+
+/// Discord's top-level processes (Discord, PTB or Canary): capturing one
+/// with its children includes the process voice chat plays from.
+fn discord_roots() -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    let mut procs: Vec<(u32, u32, String)> = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return Vec::new() };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        if Process32FirstW(snap, &mut e).is_ok() {
+            loop {
+                let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+                procs.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_ascii_lowercase()));
+                if Process32NextW(snap, &mut e).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    crate::discord_roots_in(&procs)
+}
+

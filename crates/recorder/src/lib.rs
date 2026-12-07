@@ -49,15 +49,67 @@ pub struct Settings {
     pub bitrate_kbps: u32,
     /// Seconds between keyframes. Clips are cut on keyframes, so keep this small.
     pub keyframe_interval_secs: u32,
-    /// Capture the target process's audio. If audio capture cannot start the
-    /// recording continues without it (see `Stats::audio`).
+    /// Capture audio. If audio capture cannot start the recording continues
+    /// without it (see `Stats::audio`).
     pub audio: bool,
+    /// Which audio goes in the recording.
+    pub audio_source: AudioSource,
     pub capture_cursor: bool,
+}
+
+/// Which audio a recording takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioSource {
+    /// Only the game's own sound (and its child processes).
+    #[default]
+    Game,
+    /// The game and Discord (voice chat), mixed into one track. Without
+    /// Discord running, just the game.
+    GameAndDiscord,
+    /// Everything the computer plays, except Riftclip itself.
+    Everything,
+}
+
+/// Discord's top-level processes among (pid, parent pid, lowercase exe
+/// name): the Discord, PTB or Canary processes whose parent isn't one.
+/// Capturing those with their children includes voice chat.
+pub fn discord_roots_in(procs: &[(u32, u32, String)]) -> Vec<u32> {
+    let is_discord = |name: &str| matches!(name, "discord.exe" | "discordptb.exe" | "discordcanary.exe");
+    let discord: std::collections::HashSet<u32> = procs.iter().filter(|p| is_discord(&p.2)).map(|p| p.0).collect();
+    procs.iter().filter(|p| is_discord(&p.2) && !discord.contains(&p.1)).map(|p| p.0).collect()
+}
+
+#[cfg(test)]
+mod audio_source_tests {
+    use super::*;
+
+    #[test]
+    fn finds_discords_top_process_and_parses_settings() {
+        let p = |pid, parent, name: &str| (pid, parent, name.to_string());
+        let procs = vec![p(4, 1, "explorer.exe"), p(10, 4, "discord.exe"), p(11, 10, "discord.exe"), p(12, 10, "discord.exe"), p(20, 4, "league of legends.exe"), p(30, 4, "discordcanary.exe")];
+        assert_eq!(discord_roots_in(&procs), vec![10, 30]);
+        assert!(discord_roots_in(&procs[..1]).is_empty());
+        assert_eq!(AudioSource::parse("game_and_discord"), AudioSource::GameAndDiscord);
+        assert_eq!(AudioSource::parse("everything"), AudioSource::Everything);
+        assert_eq!(AudioSource::parse("anything else"), AudioSource::Game);
+    }
+}
+
+impl AudioSource {
+    /// From a settings string ("game", "game_and_discord", "everything").
+    pub fn parse(s: &str) -> AudioSource {
+        match s {
+            "game_and_discord" => AudioSource::GameAndDiscord,
+            "everything" => AudioSource::Everything,
+            _ => AudioSource::Game,
+        }
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { fps: 60, bitrate_kbps: 20_000, keyframe_interval_secs: 1, audio: true, capture_cursor: true }
+        Settings { fps: 60, bitrate_kbps: 20_000, keyframe_interval_secs: 1, audio: true, audio_source: AudioSource::Game, capture_cursor: true }
     }
 }
 
