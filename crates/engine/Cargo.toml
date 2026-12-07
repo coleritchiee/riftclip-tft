@@ -13,6 +13,7 @@ league = { path = "../league" }
 library = { path = "../library", default-features = false }
 recorder = { path = "../recorder" }
 proto = { path = "../proto" }
+vision = { path = "../vision" }
 serde.workspace = true
 serde_json.workspace = true
 ctrlc = "3"

@@ -75,6 +75,21 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+-- What the online match history holds: one row per uploaded match, with
+-- hashes of what was sent. No foreign key, so deleted matches stay listed
+-- until they are deleted online too.
+CREATE TABLE IF NOT EXISTS cloud_sync (
+    match_id INTEGER PRIMARY KEY,
+    hash     TEXT NOT NULL
+);
+-- Clips in the online history: their web copy's hash and size, and a hash
+-- of what was said about them (title, favorite, ...).
+CREATE TABLE IF NOT EXISTS cloud_clips (
+    clip_id   INTEGER PRIMARY KEY,
+    file_hash TEXT NOT NULL,
+    meta_hash TEXT NOT NULL,
+    bytes     INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 #[derive(Debug, Clone, Default)]
@@ -115,6 +130,14 @@ pub struct MatchSummary {
     pub account: String,
 }
 
+fn build_text(b: &Option<league::lcu::PlayerBuild>) -> String {
+    b.as_ref().and_then(|b| serde_json::to_string(b).ok()).unwrap_or_default()
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PlayerRow {
     pub team: String,
@@ -136,6 +159,13 @@ pub struct PlayerRow {
     /// Mastery of the champion played (0 when unknown).
     pub mastery_level: i64,
     pub mastery_points: i64,
+    /// Summoner profile icon id (0 when unknown).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub profile_icon: i64,
+    /// Items, runes and end-of-game numbers, once read from the League
+    /// client's match history after the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<league::lcu::PlayerBuild>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -268,6 +298,8 @@ impl Library {
         add_column(&conn, "matches", "audio_shift_ms", "REAL NOT NULL DEFAULT 0")?;
         add_column(&conn, "players", "mastery_level", "INTEGER NOT NULL DEFAULT 0")?;
         add_column(&conn, "players", "mastery_points", "INTEGER NOT NULL DEFAULT 0")?;
+        add_column(&conn, "players", "profile_icon", "INTEGER NOT NULL DEFAULT 0")?;
+        add_column(&conn, "players", "build", "TEXT NOT NULL DEFAULT ''")?;
         // My lead over my lane opponent (item gold), for par; NULL before this.
         add_column(&conn, "gold_samples", "lane_diff", "INTEGER")?;
         if add_column(&conn, "matches", "post_done", "INTEGER NOT NULL DEFAULT 1")? {
@@ -368,6 +400,11 @@ impl Library {
     }
 
     /// Point a clip at its file (and thumbnail) after it was moved.
+    /// Where a clip starts in its match (it was cut again and starts elsewhere).
+    pub fn set_clip_start(&self, id: i64, start: f64) -> Result<()> {
+        self.changed(self.conn.execute("UPDATE clips SET start_time = ?2 WHERE id = ?1", params![id, start])?)
+    }
+
     pub fn set_clip_paths(&self, id: i64, path: &str, thumbnail: Option<&str>) -> Result<()> {
         self.changed(self.conn.execute("UPDATE clips SET path = ?2, thumbnail_path = ?3 WHERE id = ?1", params![id, path, thumbnail])?)
     }
@@ -559,11 +596,12 @@ impl Library {
         for p in players {
             tx.execute(
                 "INSERT INTO players (match_id, team, is_me, name, champion, position, rank_tier, rank_division,
-                                      rank_lp, wins, losses, kills, deaths, assists, cs, riot_id, mastery_level, mastery_points)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                                      rank_lp, wins, losses, kills, deaths, assists, cs, riot_id, mastery_level, mastery_points, profile_icon, build)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
                 params![
                     match_id, p.team, p.is_me, p.name, p.champion, p.position, p.rank_tier, p.rank_division,
-                    p.rank_lp, p.wins, p.losses, p.kills, p.deaths, p.assists, p.cs, p.riot_id, p.mastery_level, p.mastery_points
+                    p.rank_lp, p.wins, p.losses, p.kills, p.deaths, p.assists, p.cs, p.riot_id, p.mastery_level, p.mastery_points,
+                    p.profile_icon, build_text(&p.build)
                 ],
             )?;
         }
@@ -574,7 +612,7 @@ impl Library {
     pub fn players(&self, match_id: i64) -> Result<Vec<PlayerRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT team, is_me, name, champion, position, rank_tier, rank_division, rank_lp, wins, losses,
-                    kills, deaths, assists, cs, riot_id, mastery_level, mastery_points
+                    kills, deaths, assists, cs, riot_id, mastery_level, mastery_points, profile_icon, build
              FROM players WHERE match_id = ?1 ORDER BY id",
         )?;
         let rows = stmt.query_map([match_id], |r| {
@@ -596,9 +634,42 @@ impl Library {
                 riot_id: r.get(14)?,
                 mastery_level: r.get(15)?,
                 mastery_points: r.get(16)?,
+                profile_icon: r.get(17)?,
+                build: serde_json::from_str(&r.get::<_, String>(18)?).ok(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Store builds for a match's players, by their place in `players()`
+    /// order; players without one keep what they have.
+    pub fn set_player_builds(&mut self, match_id: i64, builds: &[Option<league::lcu::PlayerBuild>]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let ids: Vec<i64> = {
+            let mut stmt = tx.prepare("SELECT id FROM players WHERE match_id = ?1 ORDER BY id")?;
+            let rows = stmt.query_map([match_id], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (id, b) in ids.iter().zip(builds) {
+            if b.is_some() {
+                tx.execute("UPDATE players SET build = ?1 WHERE id = ?2", params![build_text(b), id])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The players of several matches at once (the match history page asks
+    /// for one screenful at a time). Matches without players are left out.
+    pub fn players_for(&self, ids: &[i64]) -> Result<Vec<(i64, Vec<PlayerRow>)>> {
+        let mut out = Vec::new();
+        for &id in ids {
+            let players = self.players(id)?;
+            if !players.is_empty() {
+                out.push((id, players));
+            }
+        }
+        Ok(out)
     }
 
     // ---- events
@@ -813,6 +884,94 @@ impl Library {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             [serde_json::to_string(s)?],
         )?;
+        Ok(())
+    }
+
+    /// A value stored next to the settings under its own key (not part of
+    /// `AppSettings`, so saving settings from the window never overwrites it).
+    pub fn value(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    /// Store a value under `key`, or remove it with `None`. `app` is refused.
+    pub fn set_value(&self, key: &str, value: Option<&str>) -> Result<()> {
+        if key == "app" {
+            return Err(Error::NotFound);
+        }
+        match value {
+            Some(v) => self.conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, v],
+            )?,
+            None => self.conn.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+
+    // ---- online history
+
+    /// Uploaded matches: id → hash of what was sent.
+    pub fn cloud_synced(&self) -> Result<std::collections::HashMap<i64, String>> {
+        let mut stmt = self.conn.prepare("SELECT match_id, hash FROM cloud_sync")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_cloud_synced(&mut self, rows: &[(i64, String)]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO cloud_sync (match_id, hash) VALUES (?1, ?2)
+                 ON CONFLICT(match_id) DO UPDATE SET hash = excluded.hash",
+            )?;
+            for (id, hash) in rows {
+                stmt.execute(params![id, hash])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_cloud_synced(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM cloud_sync WHERE match_id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Forget everything uploaded (after signing out), so the next sign-in
+    /// uploads the whole library again.
+    pub fn clear_cloud_synced(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM cloud_sync", [])?;
+        self.conn.execute("DELETE FROM cloud_clips", [])?;
+        Ok(())
+    }
+
+    /// Clips online: id → (file hash, meta hash, bytes of the web copy).
+    pub fn cloud_clips(&self) -> Result<std::collections::HashMap<i64, (String, String, i64)>> {
+        let mut stmt = self.conn.prepare("SELECT clip_id, file_hash, meta_hash, bytes FROM cloud_clips")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?))))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_cloud_clip(&self, clip_id: i64, file_hash: &str, meta_hash: &str, bytes: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO cloud_clips (clip_id, file_hash, meta_hash, bytes) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(clip_id) DO UPDATE SET file_hash = excluded.file_hash, meta_hash = excluded.meta_hash, bytes = excluded.bytes",
+            params![clip_id, file_hash, meta_hash, bytes],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_cloud_clips(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for id in ids {
+            tx.execute("DELETE FROM cloud_clips WHERE clip_id = ?1", [id])?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

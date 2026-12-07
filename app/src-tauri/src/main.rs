@@ -6,6 +6,7 @@
 //! library window on demand. No window (and no webview) exists until asked for.
 
 mod autostart;
+mod cloud_sync;
 mod update;
 mod commands;
 mod overlay_proc;
@@ -54,6 +55,8 @@ pub struct AppState {
     pub start_tab: Mutex<Option<String>>,
     /// An Outplayed import looked at but not yet carried out.
     pub import_plan: Mutex<Option<engine::import::Plan>>,
+    /// Set to stop "Recognise from video" early.
+    pub detect_stop: std::sync::atomic::AtomicBool,
     /// The last update check, or why it could not be done.
     pub update: Mutex<Option<Result<update::UpdateInfo, String>>>,
     /// tftflow's comps for the Lines page, once loaded.
@@ -74,6 +77,8 @@ pub struct AppState {
     pub tft_shop_reading: std::sync::atomic::AtomicBool,
     /// Icons for the Lines page are being downloaded.
     pub tft_images: std::sync::atomic::AtomicBool,
+    /// Uploads to the online match history.
+    pub cloud: cloud_sync::CloudWorker,
     commands: Mutex<Sender<Command>>,
     hotkeys: Mutex<Vec<(String, KeySpec, Hotkey)>>,
 }
@@ -88,6 +93,7 @@ enum Hotkey {
     /// TFT's own keys, watched (never taken) for roll-down and XP marks.
     TftReroll,
     TftBuyXp,
+    Page,
 }
 
 impl Hotkey {
@@ -96,6 +102,7 @@ impl Hotkey {
             Hotkey::Mark => "mark",
             Hotkey::Ranks => "ranks",
             Hotkey::ReplayFullscreen => "replay full screen / replay again",
+            Hotkey::Page => "in-game page",
             Hotkey::ReplayClose => "replay close",
             Hotkey::TftFight => "TFT fight mark",
             Hotkey::TftReroll => "TFT reroll (D)",
@@ -125,6 +132,33 @@ fn cached_emblems(base_dir: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Champion portraits for the overlay's in-game page, looked up (and
+/// downloaded the first time) on their own thread so the runner never waits.
+fn send_portraits(sender: overlay_proc::OverlaySender, cache: PathBuf, champions: Vec<String>) {
+    std::thread::spawn(move || {
+        let files: Vec<(String, String)> = champions
+            .iter()
+            .filter_map(|c| league::ddragon::champion_icon(&cache, c).map(|p| (format!("CHAMP:{c}"), p.to_string_lossy().into_owned())))
+            .collect();
+        if !files.is_empty() {
+            sender.send(&proto::Message::Emblems { files });
+        }
+    });
+}
+
+/// Download summoner icons (cached) and hand them to the overlay as "ICON:<id>".
+fn send_profile_icons(sender: overlay_proc::OverlaySender, cache: PathBuf, icons: Vec<u32>) {
+    std::thread::spawn(move || {
+        let files: Vec<(String, String)> = icons
+            .iter()
+            .filter_map(|&i| league::ddragon::profile_icon(&cache, i).map(|p| (format!("ICON:{i}"), p.to_string_lossy().into_owned())))
+            .collect();
+        if !files.is_empty() {
+            sender.send(&proto::Message::Emblems { files });
+        }
+    });
+}
+
 /// Largest a log file grows before it is moved aside (one older file is kept).
 const LOG_LIMIT: u64 = 5 * 1024 * 1024;
 
@@ -137,7 +171,7 @@ pub fn rotate_log(path: &Path) {
 }
 
 /// Appends a line to `riftclip.log` in the data folder (the app has no console).
-fn log(base_dir: &Path, line: &str) {
+pub fn log(base_dir: &Path, line: &str) {
     let path = base_dir.join("riftclip.log");
     rotate_log(&path);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
@@ -165,6 +199,10 @@ fn open_library(app: &AppHandle) {
         .title("Riftclip")
         .inner_size(1280.0, 800.0)
         .min_inner_size(900.0, 600.0)
+        // The page draws its own title bar to match the theme; the system
+        // still gives the frameless window its shadow and resize edges.
+        .decorations(false)
+        .shadow(true)
         .build();
     if let Err(e) = built {
         log(&app.state::<AppState>().base_dir, &format!("could not open the library window: {e}"));
@@ -214,6 +252,8 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
         set_status("Idle");
 
         let mut overlay: Option<OverlayProcess> = None;
+        // Champions whose portraits the overlay has been sent (or is being sent).
+        let mut portraits_sent: std::collections::HashSet<String> = Default::default();
 
         // Set when the overlay program is out of date; not retried until restart.
 
@@ -258,6 +298,7 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                                 Ok(mut p) => {
                                     log(&base_dir, "overlay started");
                                     p.send(&proto::Message::Emblems { files: cached_emblems(&base_dir) });
+                                    portraits_sent.clear();
                                     overlay = Some(p)
                                 }
                                 Err(e) => {
@@ -274,6 +315,24 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
                 log(&base_dir, &format!("phase: {phase:?}"));
             }
             Update::Overlay(message) => {
+                if let Some(p) = overlay.as_ref() {
+                    let champions: Vec<String> = match &message {
+                        proto::Message::Ranks { rows } => rows.iter().map(|r| r.champion.clone()).collect(),
+                        proto::Message::Live(live) => live.players.iter().map(|p| p.champion.clone()).collect(),
+                        _ => Vec::new(),
+                    };
+                    let new: Vec<String> = champions.into_iter().filter(|c| !c.is_empty() && portraits_sent.insert(c.clone())).collect();
+                    if !new.is_empty() {
+                        send_portraits(p.sender(), base_dir.join("ddragon"), new);
+                    }
+                    // Summoner icons, for the in-game page.
+                    if let proto::Message::Ranks { rows } = &message {
+                        let icons: Vec<u32> = rows.iter().map(|r| r.profile_icon).filter(|&i| i > 0 && portraits_sent.insert(format!("ICON:{i}"))).collect();
+                        if !icons.is_empty() {
+                            send_profile_icons(p.sender(), base_dir.join("ddragon"), icons);
+                        }
+                    }
+                }
                 if let Some(p) = overlay.as_mut() {
                     if !p.send(&message) {
                         log(&base_dir, "overlay stopped responding");
@@ -342,6 +401,7 @@ fn runner_thread(app: AppHandle, base_dir: PathBuf, rx: std::sync::mpsc::Receive
             }
             Update::PostFinished(result) => {
                 finishing = finishing.saturating_sub(1);
+                app.state::<AppState>().cloud.kick();
                 match result {
                     Ok(r) => {
                         log(&base_dir, &format!("saved recording: {:?}, clips: {}, old recordings deleted: {}", r.recording, r.clips.len(), r.recordings_deleted));
@@ -419,6 +479,14 @@ pub fn register_hotkeys(_app: &AppHandle, state: &AppState) -> Result<(), String
         wanted.push((settings.hotkeys.replay_fullscreen, Hotkey::ReplayFullscreen));
         wanted.push((settings.hotkeys.replay_close, Hotkey::ReplayClose));
     }
+    // Only during a match: Ctrl+X (the default) is Cut everywhere else.
+    if OVERLAY_ENABLED
+        && in_match
+        && settings.overlay.page_enabled
+        && !settings.hotkeys.toggle_page.trim().is_empty()
+    {
+        wanted.push((settings.hotkeys.toggle_page, Hotkey::Page));
+    }
     let mut active = Vec::new();
     let mut problem = None;
     for (text, action) in wanted {
@@ -451,6 +519,7 @@ fn on_hotkey(app: &AppHandle, text: &str, action: Hotkey, pressed: bool) {
         Hotkey::Ranks => state.send(Command::HoldRanks(pressed)),
         Hotkey::ReplayFullscreen if pressed => replay_window::fullscreen_or_replay_last(app, &current_settings(&state)),
         Hotkey::ReplayClose if pressed => replay_window::hide(app),
+        Hotkey::Page if pressed => state.send(Command::TogglePage),
         _ => {}
     }
 }
@@ -500,6 +569,7 @@ fn main() {
         champ_select: Mutex::new(None),
         start_tab: Mutex::new(None),
         import_plan: Mutex::new(None),
+        detect_stop: std::sync::atomic::AtomicBool::new(false),
         update: Mutex::new(None),
         tft: Mutex::new(None),
         tft_images: std::sync::atomic::AtomicBool::new(false),
@@ -511,6 +581,7 @@ fn main() {
         tft_pool: Mutex::new(None),
         tft_collecting: std::sync::atomic::AtomicBool::new(false),
         tft_collect_stop: std::sync::atomic::AtomicBool::new(false),
+        cloud: cloud_sync::CloudWorker::new(),
         commands: Mutex::new(tx),
         hotkeys: Mutex::new(Vec::new()),
     };
@@ -529,6 +600,7 @@ fn main() {
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             commands::list_matches,
+            commands::match_players,
             commands::match_details,
             commands::list_clips,
             commands::create_clip,
@@ -553,11 +625,14 @@ fn main() {
             commands::match_stats,
             commands::champion_icons,
             commands::rank_icons,
+            commands::profile_icons,
             commands::match_par,
             commands::audio_sync,
             commands::outplayed_scan,
             commands::outplayed_import,
             commands::fill_champions,
+            commands::detect_champions,
+            commands::stop_detect,
             commands::update_status,
             commands::update_check,
             commands::update_install,
@@ -596,9 +671,19 @@ fn main() {
             commands::tft_meta,
             commands::tft_comp_data,
             commands::tft_tactics_refresh,
+            commands::cloud_status,
+            commands::cloud_send_code,
+            commands::cloud_verify,
+            commands::cloud_sign_in,
+            commands::insight_matches,
+            commands::recut_clips,
+            commands::cloud_upload,
+            commands::cloud_stop,
+            commands::cloud_sign_out,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            app.state::<AppState>().cloud.spawn(handle.clone());
             let status = MenuItem::with_id(app, "status", "Starting …", false, None::<&str>)?;
             let open = MenuItem::with_id(app, "open", "Open library", true, None::<&str>)?;
             let folder = MenuItem::with_id(app, "folder", "Open recordings folder", true, None::<&str>)?;

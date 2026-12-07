@@ -145,20 +145,25 @@ fn cut_auto_clips(lib: &mut Library, ffmpeg: &Ffmpeg, t: &ClipTarget, rules: &Au
     let dir = clips_dir(t.base_dir, t.stem);
     std::fs::create_dir_all(&dir)?;
     for (i, plan) in plans.iter().enumerate() {
-        if existing.iter().any(|&(s, e)| (s - plan.start).abs() < 0.01 && (e - plan.end).abs() < 0.01) {
+        // Already made: a clip starts on the keyframe at or up to a couple of
+        // seconds before the planned start, and ends where planned.
+        if existing.iter().any(|&(s, e)| s <= plan.start + 0.01 && plan.start - s < 2.6 && (e - plan.end).abs() < 0.01) {
             continue;
         }
         let name = format!("{:02}_{}", i + 1, slug(&plan.title));
         let clip = dir.join(format!("{name}.mp4"));
-        if let Err(e) = ffmpeg.cut(t.recording, plan.start, plan.end, &clip) {
-            report.warnings.push(format!("could not cut clip '{}': {e}", plan.title));
-            continue;
-        }
+        let start = match ffmpeg.cut(t.recording, plan.start, plan.end, &clip) {
+            Ok(start) => start,
+            Err(e) => {
+                report.warnings.push(format!("could not cut clip '{}': {e}", plan.title));
+                continue;
+            }
+        };
         let clip_thumb = dir.join(format!("{name}.jpg"));
-        let thumb_ok = ffmpeg.thumbnail(&clip, (plan.end - plan.start) * 0.5, &clip_thumb).is_ok();
+        let thumb_ok = ffmpeg.thumbnail(&clip, (plan.end - start) * 0.5, &clip_thumb).is_ok();
         lib.insert_clip(&NewClip {
             match_id: Some(t.match_id),
-            start: plan.start,
+            start,
             end: plan.end,
             path: path_string(&clip),
             thumbnail_path: thumb_ok.then(|| path_string(&clip_thumb)),

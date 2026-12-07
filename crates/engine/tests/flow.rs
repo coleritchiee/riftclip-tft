@@ -202,8 +202,10 @@ fn full_match_records_marks_events_and_cuts_clips() {
 
     let clips = lib.clips(Some(m.row.id)).unwrap();
     assert_eq!(clips.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), vec!["Double kill by Ahri", "Lee Sin killed Ahri"]);
-    assert_eq!((clips[0].start, clips[0].end), (2.0, 11.0));
-    assert_eq!((clips[1].start, clips[1].end), (16.0, 23.0));
+    // Clips start on the keyframe at or before the planned start (2 s and 16 s).
+    let starts_near = |got: f64, planned: f64| got <= planned + 1e-6 && planned - got < 1.1;
+    assert!(starts_near(clips[0].start, 2.0) && clips[0].end == 11.0, "{:?}", (clips[0].start, clips[0].end));
+    assert!(starts_near(clips[1].start, 16.0) && clips[1].end == 23.0, "{:?}", (clips[1].start, clips[1].end));
     assert!(clips.iter().all(|c| c.auto));
     for (clip, want) in clips.iter().zip([9.0, 7.0]) {
         let d = duration(Path::new(&clip.path));
@@ -465,7 +467,11 @@ fn rejoined_game_continues_the_same_match() {
     let clips: Vec<(f64, f64)> = lib.clips(Some(m.id)).unwrap().iter().map(|c| (c.start, c.end)).collect();
     // Part 1's double kill, and part 2's kill; the death while the game was
     // closed is shown at the rejoin point but not clipped.
-    assert_eq!(clips, vec![(2.0, 11.0), (16.0, 23.0)]);
+    // Each starts on the keyframe at or before its planned start.
+    assert_eq!(clips.len(), 2);
+    for ((start, end), (want_start, want_end)) in clips.iter().zip([(2.0, 11.0), (16.0, 23.0)]) {
+        assert!(*start <= want_start + 1e-6 && want_start - start < 1.1 && *end == want_end, "{:?}", (start, end));
+    }
 }
 
 /// A new game right after a crash (different champions, clock from 0) is a new match.

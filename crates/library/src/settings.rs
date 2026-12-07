@@ -48,6 +48,9 @@ pub struct OverlaySettings {
     pub transparency: String,
     /// Where the gold numbers sit on the Tab scoreboard.
     pub scoreboard: ScoreboardLayout,
+    /// The full in-game page (ranks, mastery, live scores), opened and closed
+    /// with its hotkey.
+    pub page_enabled: bool,
 }
 
 /// Fractions of the screen; see `proto::Scoreboard`.
@@ -76,6 +79,7 @@ impl Default for OverlaySettings {
             scale: 1.0,
             transparency: "colorkey".into(),
             scoreboard: ScoreboardLayout::default(),
+            page_enabled: true,
         }
     }
 }
@@ -90,6 +94,8 @@ pub struct Hotkeys {
     pub replay_fullscreen: String,
     /// Close a showing replay.
     pub replay_close: String,
+    /// Open and close the in-game page. Only listened for during a match.
+    pub toggle_page: String,
     /// In Teamfight Tactics: mark a fight.
     pub tft_fight: String,
 }
@@ -102,6 +108,7 @@ impl Default for Hotkeys {
             toggle_gold: "F8".into(),
             replay_fullscreen: "F10".into(),
             replay_close: "F11".into(),
+            toggle_page: "Ctrl+X".into(),
             tft_fight: "F6".into(),
         }
     }
@@ -127,6 +134,29 @@ impl Default for ReplaySettings {
     }
 }
 
+/// The online match history (a Supabase project the user set up). The
+/// sign-in itself is stored apart from the settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CloudSettings {
+    /// Project URL, e.g. `https://abcd.supabase.co`.
+    pub url: String,
+    /// The project's public (anon) key.
+    pub anon_key: String,
+    /// Upload new and changed matches by itself.
+    pub auto_upload: bool,
+    /// Put favorite clips online (as 720p60 web copies).
+    pub clips_favorites: bool,
+    /// Also put online every clip from this many recent days (0: none).
+    pub clips_recent_days: u32,
+}
+
+impl Default for CloudSettings {
+    fn default() -> Self {
+        CloudSettings { url: String::new(), anon_key: String::new(), auto_upload: true, clips_favorites: true, clips_recent_days: 7 }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -146,6 +176,9 @@ pub struct AppSettings {
     /// Font for headings in the library window ("inter" is the default;
     /// the others are bundled with the window).
     pub heading_font: String,
+    /// The library window's look: "linen" (Linen & Ink), "frost" (Frost
+    /// Glass) or "original".
+    pub theme: String,
     pub bitrate_kbps: u32,
     pub fps: u32,
     /// Move the sound of new recordings this many ms earlier, to make up for
@@ -162,6 +195,7 @@ pub struct AppSettings {
     pub hotkeys: Hotkeys,
     pub overlay: OverlaySettings,
     pub replay: ReplaySettings,
+    pub cloud: CloudSettings,
     /// In Teamfight Tactics, mark roll-downs (bursts of D presses) and XP
     /// buys (F pressed more than once in a row) on the timeline.
     pub tft_key_marks: bool,
@@ -237,6 +271,7 @@ impl Default for AppSettings {
             open_on_champ_select: true,
             start_with_windows: true,
             heading_font: "inter".into(),
+            theme: "linen".into(),
             bitrate_kbps: 20_000,
             fps: 60,
             audio_shift_ms: 0.0,
@@ -247,6 +282,7 @@ impl Default for AppSettings {
             hotkeys: Hotkeys::default(),
             overlay: OverlaySettings::default(),
             replay: ReplaySettings::default(),
+            cloud: CloudSettings::default(),
             tft_key_marks: true,
             riot_api_key: String::new(),
             riot_id: String::new(),

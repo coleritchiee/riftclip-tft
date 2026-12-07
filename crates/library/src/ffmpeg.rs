@@ -27,6 +27,56 @@ pub fn remux_args(src: &Path, dst: &Path) -> Vec<OsString> {
     ]
 }
 
+/// Arguments to make the web copy of a clip: 720p at 60 fps, about 4 Mbps,
+/// H.264 and AAC, able to start playing before it has fully loaded. `encoder`
+/// is "h264_nvenc" (the graphics card, when there is one) or "libx264".
+pub fn web_copy_args(src: &Path, dst: &Path, encoder: &str) -> Vec<OsString> {
+    let mut a: Vec<OsString> = vec![
+        "-y".into(), "-v".into(), "error".into(),
+        "-i".into(), src.into(),
+        "-vf".into(), "scale=-2:720:flags=lanczos,fps=60".into(),
+        "-c:v".into(), encoder.into(),
+    ];
+    if encoder == "h264_nvenc" {
+        a.extend(["-preset", "p5", "-rc", "vbr"].map(OsString::from));
+    } else {
+        a.extend(["-preset", "medium"].map(OsString::from));
+    }
+    a.extend(
+        ["-profile:v", "high", "-pix_fmt", "yuv420p", "-b:v", "4M", "-maxrate", "5M", "-bufsize", "8M", "-g", "120", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart"]
+            .map(OsString::from),
+    );
+    a.push(dst.into());
+    a
+}
+
+/// Arguments to list the keyframes of `src` between `from` and `to` seconds
+/// (only keyframes are decoded, so this is quick). `showinfo` prints each
+/// one's time on stderr; see [`parse_keyframes`].
+pub fn keyframes_args(src: &Path, from: f64, to: f64) -> Vec<OsString> {
+    vec![
+        "-v".into(), "info".into(),
+        "-copyts".into(),
+        "-skip_frame".into(), "nokey".into(),
+        "-ss".into(), secs(from.max(0.0)),
+        "-to".into(), secs(to),
+        "-i".into(), src.into(),
+        "-an".into(), "-map".into(), "0:v:0".into(),
+        "-vf".into(), "showinfo".into(),
+        "-f".into(), "null".into(), "-".into(),
+    ]
+}
+
+/// Keyframe times from the `showinfo` lines `keyframes_args` makes ffmpeg print.
+pub fn parse_keyframes(stderr: &str) -> Vec<f64> {
+    stderr
+        .lines()
+        .filter(|l| l.contains("Parsed_showinfo"))
+        .filter_map(|l| l.split("pts_time:").nth(1))
+        .filter_map(|rest| rest.split_whitespace().next()?.parse::<f64>().ok())
+        .collect()
+}
+
 /// Arguments to cut `[start, end]` seconds out of `src` without re-encoding.
 /// The cut starts on the keyframe at or before `start`.
 pub fn cut_args(src: &Path, start: f64, end: f64, dst: &Path) -> Vec<OsString> {
@@ -103,6 +153,20 @@ pub fn poster_args(src: &Path, at: f64, dst: &Path) -> Vec<OsString> {
         "-frames:v".into(), "1".into(),
         "-q:v".into(), "2".into(),
         dst.into(),
+    ]
+}
+
+/// Arguments to write one full-resolution frame at `at` seconds to stdout as
+/// an uncompressed-ish PNG (quick to make and to read back).
+pub fn frame_args(src: &Path, at: f64) -> Vec<OsString> {
+    vec![
+        "-v".into(), "error".into(),
+        "-ss".into(), secs(at),
+        "-i".into(), src.into(),
+        "-frames:v".into(), "1".into(),
+        "-an".into(),
+        "-c:v".into(), "png".into(), "-compression_level".into(), "1".into(),
+        "-f".into(), "image2pipe".into(), "-".into(),
     ]
 }
 
@@ -331,15 +395,58 @@ impl Ffmpeg {
         result
     }
 
-    pub fn cut(&self, src: &Path, start: f64, end: f64, dst: &Path) -> Result<()> {
+    /// Cut `[start, end]` out of `src` without re-encoding. Returns where the
+    /// clip really starts: the keyframe at or before `start`.
+    ///
+    /// The video of a copied cut can only start on a keyframe, but newer
+    /// ffmpeg versions start the sound exactly at the time asked for and then
+    /// line both up at zero, so the sound ran ahead of the picture by up to a
+    /// keyframe interval (a second). Cutting from the keyframe itself starts
+    /// both tracks at the same moment on any version.
+    pub fn cut(&self, src: &Path, start: f64, end: f64, dst: &Path) -> Result<f64> {
         if end <= start {
             return Err(Error::Ffmpeg("clip end must be after its start".into()));
         }
-        self.run(cut_args(src, start, end, dst))
+        let from = self.keyframe_at_or_before(src, start).unwrap_or(start);
+        // Just after the keyframe, so rounding can never land the seek on the
+        // keyframe before it.
+        self.run(cut_args(src, from + 0.002, end, dst))?;
+        Ok(from)
+    }
+
+    /// Make the web copy of a clip (see [`web_copy_args`]): on the graphics
+    /// card when it can, else on the processor.
+    pub fn web_copy(&self, src: &Path, dst: &Path) -> Result<()> {
+        self.run(web_copy_args(src, dst, "h264_nvenc")).or_else(|_| self.run(web_copy_args(src, dst, "libx264")))
+    }
+
+    /// The last keyframe at or before `t` (within the 2.5 s before it), if found.
+    pub fn keyframe_at_or_before(&self, src: &Path, t: f64) -> Option<f64> {
+        let out = self.command().args(keyframes_args(src, t - 2.5, t + 0.1)).stdout(Stdio::null()).stderr(Stdio::piped()).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        parse_keyframes(&String::from_utf8_lossy(&out.stderr)).into_iter().filter(|k| *k <= t + 0.0005).fold(None, |best: Option<f64>, k| Some(best.map_or(k, |b| b.max(k))))
     }
 
     pub fn thumbnail(&self, src: &Path, at: f64, dst: &Path) -> Result<()> {
         self.run(thumbnail_args(src, at, dst))
+    }
+
+    /// One full-resolution frame as PNG bytes.
+    pub fn frame_png(&self, src: &Path, at: f64) -> Result<Vec<u8>> {
+        let out = self
+            .command()
+            .args(frame_args(src, at))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| Error::Ffmpeg(format!("could not start {}: {e}", self.exe.display())))?;
+        if out.status.success() && out.stdout.starts_with(b"\x89PNG") {
+            Ok(out.stdout)
+        } else {
+            Err(Error::Ffmpeg(String::from_utf8_lossy(&out.stderr).trim().to_string()))
+        }
     }
 
     /// Full-resolution frame, written beside `dst` first so a failure leaves
@@ -354,6 +461,15 @@ impl Ffmpeg {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyframe_times_are_read_from_showinfo() {
+        let err = "[Parsed_showinfo_0 @ 0x5] n:   0 pts: 121281 pts_time:2.02135 duration: 1000 fmt:yuv420p iskey:1\n\
+                   frame=    1 fps=0.0 q=-0.0 size=N/A time=00:00:02.02\n\
+                   [Parsed_showinfo_0 @ 0x5] n:   1 pts: 181281 pts_time:3.02135 duration: 1000 iskey:1\n";
+        assert_eq!(parse_keyframes(err), vec![2.02135, 3.02135]);
+        assert!(parse_keyframes("nothing here").is_empty());
+    }
 
     #[test]
     fn reads_jpeg_width() {

@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <title>Riftclip Replay</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 13px/1.3 "Segoe UI", system-ui, sans-serif; color: #fff; user-select: none; cursor: default; }
+  @font-face { font-family: "Inter"; src: url("fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+  :root { --accent: #6170f5; --text: #e8eaee; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 13px/1.3 Inter, "Segoe UI", system-ui, sans-serif; color: var(--text); user-select: none; cursor: default; }
   video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
-  .frame { position: fixed; inset: 0; border: 2px solid rgba(240, 104, 108, .85); pointer-events: none; }
+  .frame { position: fixed; inset: 0; border: 2px solid var(--accent); pointer-events: none; }
   body.full .frame { border-width: 4px; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .7); }
-  .badge { position: fixed; left: 10px; top: 8px; background: rgba(240, 104, 108, .95); color: #fff; font-weight: 700; letter-spacing: .08em; font-size: 11px; padding: 2px 7px; border-radius: 3px; }
-  .hint { position: fixed; right: 10px; top: 8px; background: rgba(0, 0, 0, .65); padding: 2px 8px; border-radius: 3px; color: #ddd; font-size: 11.5px; }
-  .bar { position: fixed; left: 0; bottom: 0; height: 3px; background: rgba(240, 104, 108, .9); width: 0; }
+  .badge { position: fixed; left: 10px; top: 8px; background: var(--accent); color: #fff; font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 6px; }
+  .hint { position: fixed; right: 10px; top: 8px; background: rgba(0, 0, 0, .65); padding: 2px 8px; border-radius: 6px; color: #ddd; font-size: 11.5px; }
+  .bar { position: fixed; left: 0; bottom: 0; height: 3px; background: var(--accent); width: 0; }
   body.full .badge, body.full .hint { font-size: 15px; top: 18px; }
   body.full .badge { left: 18px; padding: 4px 12px; }
   body.full .hint { right: 18px; }
@@ -20,7 +22,7 @@
 <body>
 <video id="v" muted playsinline></video>
 <div class="frame"></div>
-<div class="badge">REPLAY</div>
+<div class="badge">Replay</div>
 <div class="hint" id="hint"></div>
 <div class="bar" id="bar"></div>
 <script>

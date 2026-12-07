@@ -51,7 +51,7 @@ pub fn cut(ffmpeg: &Ffmpeg, recording: &Path, plan: &ReplayPlan, out: &Path) -> 
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    ffmpeg.cut(recording, plan.start, plan.end, out).map_err(|e| e.to_string())
+    ffmpeg.cut(recording, plan.start, plan.end, out).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Notices the local player coming back to life, to close a replay that is

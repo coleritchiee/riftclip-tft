@@ -55,9 +55,21 @@ fn remux_cut_and_thumbnail() {
 
     // Cut 7.4 s – 13.4 s. With 1 s keyframes the clip may start up to 1 s early.
     let clip = dir.path().join("clip.mp4");
-    ff.cut(&full, 7.4, 13.4, &clip).unwrap();
+    let from = ff.cut(&full, 7.4, 13.4, &clip).unwrap();
+    assert!((6.3..=7.4).contains(&from), "starts on the keyframe at or before 7.4 s: {from}");
     let d = duration(&clip);
     assert!((5.9..=7.1).contains(&d), "clip length within one keyframe interval: {d}");
+    assert!((d - (13.4 - from)).abs() < 0.15, "runs from the keyframe to the end asked for: {d} vs {}", 13.4 - from);
+    // Picture and sound start together (they used to differ by up to a second).
+    let starts = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=start_time", "-of", "csv=p=0"])
+        .arg(&clip)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.trim().trim_end_matches(',').parse::<f64>().ok()).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if starts.len() == 2 {
+        assert!((starts[0] - starts[1]).abs() < 0.05, "tracks start together: {starts:?}");
+    }
     assert_eq!(stream_kinds(&clip), "h264,aac");
 
     let thumb = dir.path().join("thumb.jpg");

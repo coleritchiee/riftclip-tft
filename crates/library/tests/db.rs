@@ -45,6 +45,10 @@ fn match_lifecycle_and_summary() {
     assert_eq!(players.len(), 2);
     assert!(players[0].is_me);
     assert_eq!(players[0].rank_tier, "GOLD");
+    // several matches at once, leaving out matches without players
+    let batch = lib.players_for(&[old, id]).unwrap();
+    assert_eq!(batch.len(), 1);
+    assert_eq!((batch[0].0, batch[0].1.len()), (id, 2));
     // set_players replaces, it does not append
     lib.set_players(id, &players[..1]).unwrap();
     assert_eq!(lib.players(id).unwrap().len(), 1);

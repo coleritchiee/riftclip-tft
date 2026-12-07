@@ -1,0 +1,38 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-03T16:45:50.267Z",
+        "reason": "Website matches the desktop app's Frost Glass skin, whose default font is Inter (app/ui/frost.css); user asked for the same new UI"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "geist",
+        "createdAt": "2026-12-05T17:05:06.153Z",
+        "reason": "User asked to apply their Linen & Ink design system (claude.ai artifact), whose type families are Geist and Geist Mono"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-05T17:05:06.161Z",
+        "reason": "User asked to apply their Linen & Ink design system, whose mono family is Geist Mono"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist",
+        "createdAt": "2026-12-05T17:08:11.275Z",
+        "reason": "Font chosen by the user's own Linen & Ink design system, which the user asked to apply"
+      },
+      {
+        "rule": "overused-font",
+        "value": "geist mono",
+        "createdAt": "2026-12-05T17:08:11.288Z",
+        "reason": "Mono family of the user's Linen & Ink design system, applied at their request"
+      }
+    ]
+  }
+}

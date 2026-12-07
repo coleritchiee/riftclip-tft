@@ -1,0 +1,11 @@
+[package]
+name = "vision"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+serde_json = "1"

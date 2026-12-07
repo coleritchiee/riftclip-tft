@@ -11,12 +11,13 @@ path = "src/main.rs"
 [features]
 default = ["bundled-sqlite"]
 # Only switched off to type-check for Windows from Linux.
-bundled-sqlite = ["engine/bundled-sqlite", "library/bundled-sqlite"]
+bundled-sqlite = ["engine/bundled-sqlite", "library/bundled-sqlite", "cloud/bundled-sqlite"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+cloud = { path = "../../crates/cloud", default-features = false }
 engine = { path = "../../crates/engine", default-features = false }
 league = { path = "../../crates/league" }
 library = { path = "../../crates/library", default-features = false }

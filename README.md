@@ -250,6 +250,18 @@ match's champion and K/D/A (not win/loss: Outplayed's is not reliable), and puts
 timeline. Keep Outplayed installed until this has run. Anything Outplayed has no record of is looked
 up in your League match history when the League client is open.
 
+**Recognise from video:** for imported matches that still have no champion (older clips Outplayed
+kept no record of), "Recognise from video" looks at a few frames from each match's clips and
+recognises the champion from the four ability icons in the HUD (they look the same in almost every
+skin). The first run searches a sample of frames for where your HUD shows the abilities (about a
+minute) and saves it in `champion-layouts.json`; after that each match takes a moment. A match is
+only filled in when its frames agree, so a match with only death or spectator footage stays empty.
+It uses every core and stops by itself if a game starts; "Stop" keeps what it found so far.
+
+To check one clip or screenshot by hand (and see where it looked), run
+`cargo run --release -p engine --example champ_detect -- <clip.mp4|screenshot.png> [seconds]`;
+it saves `<input>.detect.png` with the matched icons boxed.
+
 ## Champ select
 
 When a champ select starts, Riftclip opens its library window on the **Champ select** page (turn this off in Settings). The page shows:

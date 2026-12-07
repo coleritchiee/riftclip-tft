@@ -11,7 +11,7 @@ use league::client::{LcuClient, LiveClient};
 use league::ddragon::StaticData;
 use league::process::ProcessWatcher;
 use league::ranks::{self, ClientPlayer};
-use league::{gold_report, AllGameData, EventType, Involvement};
+use league::{gold_report, EventType, Involvement};
 use library::{Ffmpeg, Library};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -34,6 +34,8 @@ pub enum Command {
     /// The show-ranks key went down (`true`) or up (`false`).
     HoldRanks(bool),
     ToggleGold,
+    /// Open or close the in-game page.
+    TogglePage,
     /// Finish any match in progress and return from `run`.
     Quit,
 }
@@ -287,6 +289,7 @@ impl Runner {
 
         let mut watcher = ProcessWatcher::new();
         let live_client = LiveClient::new();
+        let mut live_poller = league::livepoll::LivePoller::new();
         let mut overlay = OverlayState::new(self.engine.settings().overlay.clone());
         let mut statics = StaticData::default();
         let mut par_table: Option<league::par::ParTable> = None;
@@ -392,6 +395,7 @@ impl Runner {
                 }
                 Ok(Command::HoldRanks(held)) => overlay_out!(overlay.hold_ranks(held, now())),
                 Ok(Command::ToggleGold) => overlay_out!(overlay.toggle_gold(now())),
+                Ok(Command::TogglePage) => overlay_out!(overlay.toggle_page()),
                 Ok(Command::ReloadSettings) => {
                     if let Err(e) = self.engine.reload_settings() {
                         on_update(Update::Error(format!("could not reload settings: {e}")));
@@ -416,7 +420,7 @@ impl Runner {
                         queue = q;
                         region = r;
                         let rows = ranks::join(&client_players, self.engine.live(), &statics.champions, &my_puuid);
-                        overlay_out!(overlay.set_ranks(&rows, now()));
+                        overlay_out!(overlay.set_ranks(&rows, &region, now()));
                         if let Err(e) = self.engine.set_client_info(rows, queue.clone(), region.clone()) {
                             on_update(Update::Error(format!("could not store ranks: {e}")));
                         }
@@ -464,6 +468,7 @@ impl Runner {
                 }
                 if !game_running {
                     match_over = false;
+                    live_poller.reset();
                 }
                 if game_running && game_kind.is_none() && !kind_requested {
                     kind_requested = true;
@@ -480,12 +485,17 @@ impl Runner {
 
                 // The game's own data is read only once it is known to be League.
                 let data = if game_running && !match_over && game_kind == Some(GameKind::League) {
-                    let fetched = live_client.all_game_data_raw().map_err(|e| e.to_string()).and_then(|text| {
-                        AllGameData::parse(&text).map_err(|e| {
+                    // Only what changed since the last poll: a full read every
+                    // time grows with the game and costs it frames.
+                    let fetched = live_poller.poll(now(), &mut |path| live_client.get_text(path).map_err(|e| e.to_string())).map_err(|e| {
+                        match e.raw {
                             // Keep the response that could not be read, for diagnosis.
-                            let _ = std::fs::write(self.base_dir.join("allgamedata-error.json"), &text);
-                            format!("unreadable game data ({e}); saved it to allgamedata-error.json")
-                        })
+                            Some(text) => {
+                                let _ = std::fs::write(self.base_dir.join("allgamedata-error.json"), &text);
+                                format!("{}; saved it to allgamedata-error.json", e.message)
+                            }
+                            None => e.message,
+                        }
                     });
                     match fetched {
                         Ok(d) => {
@@ -579,7 +589,7 @@ impl Runner {
                 if started_now && !client_players.is_empty() {
                     // Now that the game reports champions and positions, rebuild the table.
                     let rows = ranks::join(&client_players, self.engine.live(), &statics.champions, &my_puuid);
-                    overlay_out!(overlay.set_ranks(&rows, now()));
+                    overlay_out!(overlay.set_ranks(&rows, &region, now()));
                     if let Err(e) = self.engine.set_client_info(rows, queue.clone(), region.clone()) {
                         on_update(Update::Error(format!("could not store ranks: {e}")));
                     }
@@ -607,6 +617,9 @@ impl Runner {
                         }
                     }
                     let prices = (!statics.prices.is_empty()).then_some(&statics.prices);
+                    if let Some(d) = data.as_ref() {
+                        overlay_out!(overlay.set_live(crate::overlay::live_message(d, prices)));
+                    }
                     if let Some(report) = data.as_ref().and_then(|d| gold_report(d, prices)) {
                         self.engine.record_gold(&report);
                         let par = data.as_ref().zip(par_table.as_ref()).and_then(|(d, t)| lane_par(d, &report, t, &statics));

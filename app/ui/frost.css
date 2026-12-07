@@ -1,0 +1,190 @@
+/* Frost Glass: a dark, cold, glass-over-ground skin for the library window.
+   Loaded after style.css, so it only overrides. The "ground" is the open
+   match's own thumbnail, blurred and graded toward night; panels float on
+   it as frosted glass, and one ice-blue accent marks the one thing to act on. */
+:root {
+  --night: #0b1218;
+  --bg: #0b1218; --nav: rgba(16, 24, 32, .55);
+  --s1: #151e27; --s2: #24303c; --s3: #2c3844;
+  --glass: rgba(24, 33, 43, .62); --glass-hi: rgba(30, 41, 53, .78);
+  --line: rgba(255, 255, 255, .08); --line2: rgba(255, 255, 255, .14);
+  --text: #eef3f7; --dim: #9aa8b5; --faint: #7d8b98;
+  --accent: #9edffb; --accent-hi: #b9e9fd; --accent-text: #9edffb; --accent-soft: rgba(158, 223, 251, .16);
+  --on-accent: #0f3247; --frost-strong: #6ebde6; --glacier: #2f6f9e; --snow: #c9d2da; --track: #222c38;
+  /* Frost Glass has no status colours of its own; these are its cold-leaning
+     win/loss pair, always paired with a word ("Victory", "Loss"). */
+  --up: #6fd6a6; --down: #f2808c; --up-soft: rgba(111, 214, 166, .14); --down-soft: rgba(242, 128, 140, .14);
+  --gold: #e9c27a; --assist: #7fd0e0; --enemy: #5a4a58;
+  --r-sm: 8px; --r: 14px; --r-lg: 20px; --radius: 20px;
+  --blur: 24px;
+  --shadow: 0 24px 48px rgba(4, 10, 16, .45), inset 0 1px 0 rgba(255, 255, 255, .06);
+  --shadow-pop: 0 18px 40px rgba(4, 10, 16, .6), 0 0 0 1px rgba(158, 223, 251, .12);
+}
+body { background: var(--night); font-feature-settings: "cv11", "ss01", "tnum"; }
+
+/* the ground */
+#ground { display: block; position: fixed; inset: -60px; z-index: -1; background: var(--night) url("img/ground.webp") center / cover no-repeat; filter: blur(36px) saturate(.85) brightness(.6); transition: background-image .6s; pointer-events: none; }
+#ground::after { content: ""; position: absolute; inset: 0; background: radial-gradient(120% 90% at 60% 30%, rgba(47, 111, 158, .22), transparent 60%), linear-gradient(180deg, rgba(11, 18, 24, .25), rgba(11, 18, 24, .7)); }
+
+/* glass surfaces */
+.nav, .card, .mhead, .menu, .modal-box, .clip-pill, .toast, .clipbar, .cal, .save-bar, .scrub-panel {
+  background: var(--glass); border: 1px solid var(--line); box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.2); backdrop-filter: blur(var(--blur)) saturate(1.2);
+}
+.nav { margin: 0 0 12px 12px; border-radius: var(--r-lg); height: calc(100vh - var(--tb) - 12px); }
+body { grid-template-columns: 252px 1fr; }
+.card { border-radius: var(--r-lg); padding: 16px; }
+.card > h3 { font-size: 15px; font-weight: 500; }
+.menu, .modal-box { background: var(--glass-hi); border-radius: var(--r-lg); }
+.modal { background: rgba(5, 9, 13, .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.cal { border-radius: var(--r); }
+.save-bar { border-radius: var(--r-lg) var(--r-lg) 0 0; padding-left: 16px; padding-right: 16px; }
+.card:hover, .mhead:hover { border-color: rgba(255, 255, 255, .12); }
+
+/* controls: pills, one frost element */
+button { border-radius: 999px; background: var(--s3); border-color: transparent; padding: 6px 14px; font-weight: 500; }
+button:hover:not(:disabled) { background: #36434f; }
+button.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent-hi); }
+button.ghost { background: transparent; }
+button.ghost:hover:not(:disabled) { background: rgba(255, 255, 255, .06); }
+input[type=text], input[type=email], input[type=password], input[type=search], input[type=number], select { background: var(--track); border-color: var(--line); border-radius: var(--r); }
+input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, .wl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+::selection { background: var(--accent-soft); color: var(--text); }
+.logo i { background: var(--accent); border-radius: 999px; }
+.logo i .ico { fill: var(--on-accent); }
+.logo { font-weight: 500; font-size: 17px; }
+
+/* rail */
+.tabs button { border-radius: 999px; padding: 7px 12px; }
+.tabs button:hover:not(:disabled) { background: rgba(255, 255, 255, .05); }
+.tabs button.active { background: var(--accent-soft); color: var(--text); }
+.tabs button.active .ti { color: var(--accent); }
+.wl { border-radius: var(--r); }
+.wl:hover { background: rgba(255, 255, 255, .05); }
+.wl.selected { background: rgba(255, 255, 255, .09); box-shadow: inset 0 0 0 1px var(--line); }
+.av .live { border-color: var(--s1); }
+.seg { background: var(--track); border-color: transparent; border-radius: 999px; }
+.seg button { border-radius: 999px; }
+.seg button.active { background: var(--s3); color: var(--text); }
+.status { border-top-color: var(--line); }
+.update-pill { border-radius: 999px; }
+.update-pill:hover:not(:disabled) { background: rgba(158, 223, 251, .24); }
+.cd { border-radius: 999px; }
+
+/* match header as a floating glass panel */
+.match { padding-top: 12px; }
+.mhead { border-radius: var(--r-lg); padding: 12px 16px; }
+.mhead .portrait { border-radius: var(--r); }
+.mhead h1 { font-weight: 500; font-size: 24px; letter-spacing: -.01em; }
+.result { border-radius: 999px; padding: 0 9px; font-weight: 500; }
+.hstats > div { border-left-color: var(--line); }
+.hstats .v { font-weight: 300; font-size: 26px; letter-spacing: -.02em; }
+.hstats small { font-size: 11px; font-weight: 500; }
+
+/* player and timeline */
+.hero { border-radius: var(--r-lg); border-color: var(--line); box-shadow: var(--shadow); }
+.tl-track { background: var(--track); height: 6px; border-radius: 999px; }
+.tl-progress { background: var(--frost-strong); border-radius: 999px; }
+.tl-handle { background: var(--accent); border-radius: 999px; box-shadow: 0 0 0 2px var(--night); }
+.tl-sel { border-radius: 999px; }
+.tl-marker { box-shadow: 0 0 0 2px rgba(11, 18, 24, .9); }
+.badge-ev { border-radius: 999px; }
+.badge-ev .ico { fill: var(--night); }
+.k-kill { background: var(--up); } .k-death { background: var(--down); }
+.k-death .ico { fill: var(--night); }
+.chip { border-color: transparent; background: var(--track); color: var(--dim); }
+.chip:hover:not(:disabled) { background: var(--s2); color: var(--text); }
+.chip.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.chip.on .n { color: var(--accent); opacity: .75; }
+.clipbar { border-color: rgba(158, 223, 251, .35); border-radius: var(--r-lg); }
+
+/* metrics: thin numbers, labels above */
+.kpi { border-left-color: var(--line); }
+.kpi .l, .par-pt .l { font-size: 11px; font-weight: 500; }
+.kpi .v { font-weight: 300; font-size: 26px; letter-spacing: -.02em; }
+.par-pt .v { font-weight: 300; font-size: 24px; }
+.par-pt { border-left-color: var(--line); }
+.axis { font-size: 10px; color: var(--faint); }
+.sec h2 { font-weight: 500; font-size: 17px; }
+.page-head h1 { font-weight: 500; }
+
+/* lists and tables */
+.tx { border-top-color: var(--line); }
+.tx.click:hover { background: rgba(255, 255, 255, .05); border-radius: var(--r-sm); }
+.pill { border-radius: 999px; background: var(--s3); }
+table.players td { border-top-color: var(--line); }
+table.players tr.me-row td { background: var(--accent-soft); }
+.field { border-top-color: var(--line); }
+details.more { border-top-color: var(--line); }
+.progress { background: var(--track); border-radius: 999px; }
+.progress-fill { background: var(--frost-strong); }
+
+/* clip cards */
+.cc .th { border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--line); }
+.cc.on .th { box-shadow: 0 0 0 2px var(--accent); }
+.cc .th .len, .cc .th .auto { border-radius: 999px; background: rgba(11, 18, 24, .72); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.star { background: rgba(11, 18, 24, .6); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.cc .acts button { background: rgba(11, 18, 24, .8); }
+.cc .th.empty { background: var(--track); }
+
+/* champ select */
+.seat { border-top-color: var(--line); }
+.seat.me { border-radius: var(--r); }
+.cs-mine h2 { font-weight: 500; }
+.champ.xl { border-radius: var(--r); }
+
+/* full screen keeps a plain black stage */
+body.large #ground { display: none; }
+
+@media (prefers-reduced-motion: reduce) { #ground { transition: none; } }
+
+/* the header line never wraps; it trims from the end instead */
+.mhead .meta { flex-wrap: nowrap; overflow: hidden; }
+.mhead .meta .mi:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hstats > div { padding: 0 16px; }
+
+/* settings page: the section list is a glass panel, like the rail it replaces */
+.set-nav { margin-top: 12px; padding: 12px; border-radius: var(--r-lg); background: var(--glass); border: 1px solid var(--line); box-shadow: var(--shadow); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.2); backdrop-filter: blur(var(--blur)) saturate(1.2); top: 12px; }
+.set-nav nav button { border-radius: 999px; }
+.set-nav nav button:hover:not(:disabled) { background: rgba(255, 255, 255, .05); }
+.set-nav nav button.active { background: var(--accent-soft); color: var(--text); }
+.set-back { margin: 0 0 12px; }
+
+/* UX pass */
+.subtabs { border-bottom: 0; gap: 6px; padding: 4px; background: var(--glass); border: 1px solid var(--line); border-radius: 999px; align-self: flex-start; -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur)); }
+.subtabs button { border-radius: 999px; padding: 6px 14px; box-shadow: none; }
+.subtabs button.active { background: var(--accent-soft); color: var(--text); box-shadow: none; }
+.subtabs button.active .n { color: var(--accent); }
+#clip-search { border-radius: 999px; padding-left: 14px; }
+.status #open-settings { border-radius: 999px; }
+
+/* match history */
+.hrow { background: var(--glass); -webkit-backdrop-filter: blur(var(--blur)); backdrop-filter: blur(var(--blur)); border-radius: var(--r-lg); }
+.hrow.win { background: linear-gradient(90deg, rgba(111, 214, 166, .12), transparent 45%), var(--glass); }
+.hrow.loss { background: linear-gradient(90deg, rgba(242, 128, 140, .12), transparent 45%), var(--glass); }
+.hrow:hover { border-color: rgba(255, 255, 255, .16); }
+.hs-v, .hr-k { font-weight: 300; }
+.hr-k { font-size: 19px; }
+.ring-track { stroke: var(--track); }
+.crumb { border-radius: 999px; }
+
+/* title bar: the window's own controls, drawn on the ground */
+:root { --tb: 36px; }
+body { padding-top: var(--tb); }
+body.full { --tb: 0px; }
+body.full .titlebar { display: none; }
+.titlebar { background: transparent; position: fixed; top: 0; left: 0; right: 0; height: var(--tb); z-index: 45; display: flex; justify-content: flex-end; align-items: stretch; }
+.wc { display: flex; }
+.wc button { width: 46px; height: var(--tb); padding: 0; border-radius: 0; background: transparent; color: var(--dim); display: grid; place-items: center; transition: background .12s, color .12s; }
+.wc button:hover:not(:disabled) { background: rgba(255, 255, 255, .07); color: var(--text); }
+.wc button:active { background: rgba(255, 255, 255, .04); }
+.wc #wc-close:hover { background: var(--down); color: var(--night); }
+.wc svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; }
+.wc .i-restore, .titlebar.maxed .i-max { display: none; }
+.titlebar.maxed .i-restore { display: block; }
+.set-nav { top: 0; }
+
+/* The header's glass makes it its own layer; lift it above the player that
+   follows, or its "More" menu opens underneath the video. */
+.mhead { position: relative; z-index: 6; }

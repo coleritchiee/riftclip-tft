@@ -4,6 +4,7 @@
 pub mod autoclip;
 pub mod db;
 pub mod ffmpeg;
+pub mod insights;
 pub mod retention;
 pub mod settings;
 pub mod stats;

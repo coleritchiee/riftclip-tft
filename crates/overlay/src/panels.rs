@@ -2,15 +2,42 @@
 
 use crate::format::*;
 use crate::State;
-use eframe::egui::{self, Color32, RichText};
+use eframe::egui::{self, Color32, FontFamily, RichText};
 use proto::{Gold, GoldLane, Message, RankRow};
 
-fn panel_frame() -> egui::Frame {
+/// Inter, regular (the default) and semibold.
+const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.otf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold.otf");
+
+/// Use Inter like the library window. egui's own fonts stay behind it for
+/// characters Inter's subset lacks (names in other scripts).
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("inter".into(), std::sync::Arc::new(egui::FontData::from_static(INTER)));
+    fonts.font_data.insert("inter-semibold".into(), std::sync::Arc::new(egui::FontData::from_static(INTER_SEMIBOLD)));
+    let fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
+    fonts.families.insert(semibold(), std::iter::once("inter-semibold".to_string()).chain(fallback).collect());
+    ctx.set_fonts(fonts);
+}
+
+pub(crate) fn semibold() -> FontFamily {
+    FontFamily::Name("semibold".into())
+}
+
+/// Text in Inter SemiBold.
+pub(crate) fn strong(text: impl Into<String>) -> RichText {
+    RichText::new(text).family(semibold())
+}
+
+/// A Frost Glass panel: dark glass, a hairline edge, soft depth.
+pub(crate) fn panel_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(14, 17, 23, 225))
-        .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28)))
-        .corner_radius(8.0)
-        .inner_margin(12.0)
+        .fill(Color32::from_rgba_unmultiplied(18, 26, 34, 232))
+        .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)))
+        .corner_radius(18.0)
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .shadow(egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: Color32::from_black_alpha(110) })
 }
 
 pub type Emblems = std::collections::HashMap<String, egui::TextureHandle>;
@@ -23,7 +50,7 @@ const ROW_H: f32 = 26.0;
 
 /// An image (a rank emblem or mastery crest) fitted inside a fixed slot, or
 /// the empty slot.
-fn emblem(ui: &mut egui::Ui, emblems: &Emblems, key: &str, slot: egui::Vec2) {
+pub(crate) fn emblem(ui: &mut egui::Ui, emblems: &Emblems, key: &str, slot: egui::Vec2) {
     let (rect, _) = ui.allocate_exact_size(slot, egui::Sense::hover());
     if let Some(tex) = emblems.get(key) {
         let [w, h] = tex.size();
@@ -55,10 +82,8 @@ fn rank_cells(ui: &mut egui::Ui, row: Option<&RankRow>, emblems: &Emblems) {
         (true, false) => row.name.clone(),
         (true, true) => "Hidden".to_string(),
     };
-    let mut who_text = RichText::new(who).size(14.0).color(if row.is_me { Color32::WHITE } else { NEUTRAL });
-    if row.is_me {
-        who_text = who_text.strong();
-    }
+    // You are the one thing in frost.
+    let who_text = if row.is_me { strong(who).size(14.0).color(FROST) } else { RichText::new(who).size(14.0).color(INK) };
     cell(ui, |ui| {
         ui.label(who_text);
     });
@@ -89,16 +114,16 @@ fn ranks_panel(ui: &mut egui::Ui, rows: &[RankRow], emblems: &Emblems) {
     egui::Grid::new("ranks").num_columns(if both { 13 } else { 6 }).spacing([14.0, 0.0]).show(ui, |ui| {
         let head = |ui: &mut egui::Ui, title: &str| {
             cell(ui, |ui| {
-                ui.label(RichText::new(title).size(12.0).color(DIM).strong());
+                ui.label(strong(title).size(13.0).color(DIM));
             });
             for _ in 0..5 {
                 cell(ui, |_| {});
             }
         };
-        head(ui, "YOUR TEAM");
+        head(ui, "Your team");
         if both {
             cell(ui, |ui| ui.add_space(18.0)); // gap between the teams
-            head(ui, "ENEMY TEAM");
+            head(ui, "Enemy team");
         }
         ui.end_row();
         for i in 0..n {
@@ -124,13 +149,13 @@ fn gold_tag_par(ctx: &egui::Context, id: &str, at: egui::Pos2, label: Option<&st
         // grew (0 -> +1,250) would otherwise wrap into a vertical column.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         egui::Frame::new()
-            .fill(Color32::from_rgba_unmultiplied(8, 10, 14, 235))
-            .stroke(egui::Stroke::new(1.0, diff_color(diff).gamma_multiply(0.6)))
-            .corner_radius(4.0)
-            .inner_margin(egui::Margin::symmetric(7, 2))
+            .fill(Color32::from_rgba_unmultiplied(11, 18, 24, 236))
+            .stroke(egui::Stroke::new(1.0, diff_color(diff).gamma_multiply(0.45)))
+            .corner_radius(if par.is_some() { 12.0 } else { 14.0 })
+            .inner_margin(egui::Margin::symmetric(10, 3))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    let number = RichText::new(gold_diff(diff)).size(14.0).strong().color(diff_color(diff));
+                    let number = strong(gold_diff(diff)).size(14.0).color(diff_color(diff));
                     match label {
                         Some(l) => {
                             ui.horizontal(|ui| {
@@ -222,6 +247,11 @@ pub fn demo_messages() -> Vec<Message> {
         // Sample mastery: more games, more points.
         mastery_level: if games > 0 { (games as i64 / 40 + 1).min(10) } else { 0 },
         mastery_points: games as i64 * 1_150,
+        opgg: if name.is_empty() { String::new() } else { format!("https://www.op.gg/summoners/na/{name}-NA1") },
+        // Sample account level.
+        account_level: if name.is_empty() { 0 } else { 30 + games * 2 },
+        // Sample icon ids; their images come with --emblems as icon-<id>.png.
+        profile_icon: if name.is_empty() { 0 } else { [29, 588, 4568, 5208, 785, 1665, 3505, 4884, 23, 6][(games % 10) as usize] },
     };
     let lane = |pos: &str, row: u32, diff: i64| GoldLane { position: pos.into(), diff, row, ..Default::default() };
     vec![
@@ -255,6 +285,7 @@ mod tag_tests {
     /// Lay out one gold tag on a fresh frame and return its box.
     fn tag_box(par: Option<proto::LanePar>) -> egui::Rect {
         let ctx = egui::Context::default();
+        install_fonts(&ctx);
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2560.0, 1440.0))), ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| {
             let ctx = ui.ctx().clone();
@@ -268,6 +299,7 @@ mod tag_tests {
     /// the par line arrives later. Returns the box after each frame.
     fn tag_boxes(frames: &[(i64, Option<proto::LanePar>)], zoom: f32) -> Vec<egui::Rect> {
         let ctx = egui::Context::default();
+        install_fonts(&ctx);
         ctx.set_zoom_factor(zoom);
         frames
             .iter()

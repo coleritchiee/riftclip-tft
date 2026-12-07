@@ -5,29 +5,66 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Riftclip</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="layout.css">
+<link rel="stylesheet" href="frost.css" data-theme="frost" disabled>
+<link rel="stylesheet" href="linen.css" data-theme="linen">
+<script>
+  // The chosen look, before anything is drawn (Settings › Appearance › Theme;
+  // app.js keeps this copy in step with the saved setting).
+  (function () {
+    var t = "linen";
+    try { t = localStorage.getItem("riftclip.theme") || t; } catch (e) {}
+    document.documentElement.dataset.theme = t;
+    var links = document.querySelectorAll("link[data-theme]");
+    for (var i = 0; i < links.length; i++) links[i].disabled = links[i].dataset.theme !== t;
+  })();
+</script>
 </head>
 <body>
+<div id="ground" aria-hidden="true"></div>
+<header class="titlebar" id="titlebar" data-tauri-drag-region>
+  <div class="wc">
+    <button id="wc-min" title="Minimise" aria-label="Minimise"><svg viewBox="0 0 10 10"><path d="M1 5.5h8"/></svg></button>
+    <button id="wc-max" title="Maximise" aria-label="Maximise"><svg viewBox="0 0 10 10" class="i-max"><rect x="1.5" y="1.5" width="7" height="7" rx="1.2"/></svg><svg viewBox="0 0 10 10" class="i-restore"><rect x="1.5" y="3" width="5.5" height="5.5" rx="1"/><path d="M3.5 1.5h3.8a1.2 1.2 0 0 1 1.2 1.2v3.8"/></svg></button>
+    <button id="wc-close" title="Close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/></svg></button>
+  </div>
+</header>
 <aside class="nav">
   <div class="logo"><i id="logo-mark"></i>Riftclip</div>
   <nav class="tabs" id="tabs">
-    <button data-tab="matches" class="active"><span class="ti" data-icon="film"></span>Matches<span class="ct" id="count-matches"></span></button>
-    <button data-tab="champselect" id="tab-champselect"><span class="ti" data-icon="users"></span>Champ select<span class="ct live-dot" id="cs-live" hidden>LIVE</span></button>
+    <button data-tab="home" class="active"><span class="ti" data-icon="home"></span>Home</button>
+    <button data-tab="history"><span class="ti" data-icon="film"></span>Matches<span class="ct" id="count-matches"></span></button>
     <button data-tab="lines"><span class="ti" data-icon="layers"></span>TFT</button>
     <button data-tab="clips"><span class="ti" data-icon="grid"></span>Clips<span class="ct" id="count-clips"></span></button>
-    <button data-tab="favorites"><span class="ti" data-icon="star"></span>Favorites<span class="ct" id="count-favorites"></span></button>
-    <button data-tab="settings"><span class="ti" data-icon="cog"></span>Settings</button>
+    <button data-tab="insights"><span class="ti" data-icon="chart"></span>Insights</button>
+    <button data-tab="champselect" id="tab-champselect" hidden><span class="ti" data-icon="users"></span>Champ select<span class="ct live-dot" id="cs-live" hidden>Live</span></button>
   </nav>
-  <div class="recent-head"><h5>Recent</h5><button id="cal-toggle" class="ghost" title="Calendar"><span class="ti" data-icon="calendar"></span></button></div>
-  <div class="seg group-by" id="group-by">
-    <button data-group="date">Date</button><button data-group="champion">Champion</button><button data-group="mode">Mode</button>
-  </div>
-  <div id="calendar"></div>
-  <div class="recent" id="match-list"></div>
+  <div class="rail-fill"></div>
   <button class="update-pill" id="update-pill" hidden>Update available</button>
-  <div class="status" id="status"><span class="dot"></span><span id="status-text">Starting …</span></div>
+  <div class="status" id="status"><span class="dot"></span><span id="status-text">Starting …</span><button class="ghost icon-only" id="open-settings" data-tab="settings" title="Settings" aria-label="Settings"><span class="ti" data-icon="cog"></span></button></div>
 </aside>
 
 <main class="content">
+  <section id="view-home" class="view pad">
+    <div id="home"></div>
+  </section>
+
+  <section id="view-history" class="view pad" hidden>
+    <div class="page-head">
+      <h1>Matches</h1>
+      <div class="seg" id="hist-queue"></div>
+      <select id="hist-champ" aria-label="Champion"></select>
+      <select id="hist-acct" aria-label="Account" hidden></select>
+      <label class="date-jump" title="Go to a day"><span>Go to</span><input type="date" id="hist-date" aria-label="Go to a day"></label>
+    </div>
+    <div id="hist-summary"></div>
+    <div id="hist-list" class="hist-list"></div>
+  </section>
+
+  <section id="view-insights" class="view pad" hidden>
+    <div class="page-head"><h1>Insights</h1></div>
+    <div id="insights-root"><div class="empty">Working out your stats …</div></div>
+  </section>
   <section id="view-matches" class="view">
     <div id="match-view"></div>
   </section>
@@ -42,19 +79,30 @@
 
   <section id="view-clips" class="view pad" hidden>
     <div class="page-head">
-      <h1 id="clips-title">All clips</h1>
+      <h1 id="clips-title">Clips</h1>
       <div class="seg" id="clip-filter">
         <button data-filter="all" class="active">All</button>
+        <button data-filter="fav">Favorites<span class="n num" id="count-favorites"></span></button>
         <button data-filter="auto">Automatic</button>
         <button data-filter="manual">Saved by me</button>
       </div>
+      <input type="search" id="clip-search" placeholder="Search clips by name or champion" aria-label="Search clips">
     </div>
     <div class="cards" id="clip-grid"></div>
   </section>
 
-  <section id="view-settings" class="view pad" hidden>
-    <div class="page-head"><h1>Settings</h1></div>
-    <form id="settings-form" autocomplete="off"></form>
+  <section id="view-settings" class="view" hidden>
+    <div class="set-wrap">
+      <aside class="set-nav">
+        <button type="button" class="ghost set-back" id="settings-back" title="Back (Esc)"><span class="ti" data-icon="chevl"></span>Back</button>
+        <h5>Settings</h5>
+        <nav id="settings-sections"></nav>
+      </aside>
+      <div class="set-main">
+        <div class="page-head"><h1>Settings</h1><span class="esc-hint dim">Esc to close</span></div>
+        <form id="settings-form" autocomplete="off"></form>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -62,6 +110,7 @@
 <div class="toasts" id="toasts"></div>
 <div class="tip" id="tip" hidden></div>
 
+<script src="insights.js"></script>
 <script src="app.js"></script>
 <script src="lines.js"></script>
 </body>

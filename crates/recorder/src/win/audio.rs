@@ -89,7 +89,7 @@ impl AudioThread {
                         if let Some(t) = captured {
                             latency_sum += now - t;
                         }
-                        let place = align.place(captured.map(|t| t - shared.start), frames);
+                        let place = align.place(captured.map(|t| t - shared.start), frames, now - shared.start);
                         if !write_silence(&mut align, place.silence) {
                             break 'capture;
                         }
@@ -124,12 +124,13 @@ impl AudioThread {
                 let ms = |samples: i64| samples * 1000 / AUDIO_RATE as i64;
                 let latency = if align.stamped > 0 { latency_sum / align.stamped as i64 / 10_000 } else { 0 };
                 *shared.audio_sync.lock().unwrap() = Some(format!(
-                    "audio: {} packets placed by capture time, {} without one; capture latency about {latency} ms; {} corrections ({} ms of gaps filled, {} ms dropped)",
+                    "audio: {} packets placed by capture time, {} without one; capture latency about {latency} ms; {} corrections ({} ms of gaps filled, {} ms dropped, {} ms pulled back to arrival time)",
                     align.stamped,
                     align.unstamped,
                     align.corrections,
                     ms(align.filled),
-                    ms(align.trimmed)
+                    ms(align.trimmed),
+                    ms(align.pulled_back)
                 ));
             })
             .map_err(|e| format!("start audio thread: {e}"))?;

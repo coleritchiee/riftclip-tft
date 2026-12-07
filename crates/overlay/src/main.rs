@@ -9,13 +9,15 @@
 //!   riftclip-overlay --demo        show the rank panel with sample data
 //!   riftclip-overlay --demo-gold   show sample gold numbers where the scoreboard rows are
 //!   riftclip-overlay --demo-shop   outline TFT's five shop cards and frame two of them
+//!   riftclip-overlay --demo-page   show the in-game page (Ctrl+X in a game) with sample data
 //!   --transparency colorkey|alpha|none   how the see-through background is made
 //!   --log FILE                           write a diagnostic log
 //!   --protocol                           print the message version and exit
-//!   --emblems FOLDER                     ranked emblems (emblem-<tier>.png) for the demo
+//!   --emblems FOLDER                     images for the demo: emblem-<tier>.png, mastery-<n>.png, champ-<Name>.png
 
 mod emblem;
 mod format;
+mod page;
 mod panels;
 mod platform;
 
@@ -25,6 +27,22 @@ use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex, OnceLock};
 
 static LOG: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
+/// Where the page's dragged position is kept between games (next to the log).
+static PAGE_POS_FILE: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// "x y" of the page's top-left corner, as saved after the last drag.
+fn load_page_pos() -> Option<egui::Pos2> {
+    let text = std::fs::read_to_string(PAGE_POS_FILE.get()?).ok()?;
+    let mut it = text.split_whitespace().map(|v| v.parse::<f32>().ok());
+    let (x, y) = (it.next()??, it.next()??);
+    (x.is_finite() && y.is_finite()).then(|| egui::pos2(x, y))
+}
+
+fn save_page_pos(pos: egui::Pos2) {
+    if let Some(path) = PAGE_POS_FILE.get() {
+        let _ = std::fs::write(path, format!("{} {}", pos.x.round(), pos.y.round()));
+    }
+}
 
 /// Appends a line to the file given with `--log`, if any. Used to diagnose
 /// why panels do not appear, since the overlay has no console.
@@ -56,6 +74,13 @@ pub struct State {
     /// TFT shop cards, and whether every card is outlined.
     pub shop: Vec<proto::ShopSlot>,
     pub shop_outline: bool,
+    /// Live numbers for the in-game page.
+    pub live: proto::Live,
+    /// The in-game page is open (it takes the mouse while it is).
+    pub page_open: bool,
+    /// Whether the window is showing now (it is shown and hidden from three
+    /// places: incoming messages, the scoreboard key and the page closing).
+    pub window_shown: bool,
 }
 
 impl State {
@@ -63,11 +88,13 @@ impl State {
         State { ranks_pos: (0.35, 0.2), gold_pos: (0.01, 0.3), scale: 1.0, scoreboard: proto::Scoreboard::default(), ..Default::default() }
     }
 
-    fn apply(&mut self, msg: Message) {
+    pub(crate) fn apply(&mut self, msg: Message) {
         match msg {
             Message::Ranks { rows } => self.rows = rows,
             Message::Emblems { files } => {
-                self.emblem_files = files;
+                // Added to what came before: champion portraits arrive in
+                // batches, possibly before the last batch was loaded.
+                self.emblem_files.extend(files);
                 self.emblems_changed = true;
             }
             Message::Gold(gold) => self.gold = gold,
@@ -85,6 +112,8 @@ impl State {
                 self.shop = slots;
                 self.shop_outline = outline;
             }
+            Message::Live(live) => self.live = live,
+            Message::TogglePage => self.page_open = !self.page_open,
         }
     }
 
@@ -99,7 +128,7 @@ impl State {
     }
 
     fn anything_visible(&self) -> bool {
-        self.show_ranks || self.gold_visible() || self.shop_visible()
+        self.show_ranks || self.gold_visible() || self.shop_visible() || self.page_open
     }
 }
 
@@ -108,9 +137,15 @@ struct Overlay {
     placed: bool,
     frames: u64,
     last_shown: (bool, bool),
+    /// Whether the page was open last frame, to hand the mouse over on change.
+    page_was_open: bool,
+    /// Player cards opened on the page.
+    open_cards: std::collections::HashSet<String>,
     window: platform::Window,
     /// Ranked emblems by tier, loaded on the drawing thread.
     emblems: std::collections::HashMap<String, egui::TextureHandle>,
+    /// Where the page was dragged to (from the last game, or this one).
+    page_pos: Option<egui::Pos2>,
 }
 
 impl eframe::App for Overlay {
@@ -132,16 +167,16 @@ impl eframe::App for Overlay {
         }
         let mut state = self.state.lock().unwrap();
         if std::mem::take(&mut state.emblems_changed) {
-            for (tier, path) in &state.emblem_files {
-                match emblem::load(std::path::Path::new(path)) {
+            for (key, path) in std::mem::take(&mut state.emblem_files) {
+                match emblem::load(std::path::Path::new(&path)) {
                     Some(img) => {
-                        let tex = ctx.load_texture(format!("emblem-{tier}"), img, egui::TextureOptions::LINEAR);
-                        self.emblems.insert(tier.clone(), tex);
+                        let tex = ctx.load_texture(format!("emblem-{key}"), img, egui::TextureOptions::LINEAR);
+                        self.emblems.insert(key, tex);
                     }
-                    None => log(&format!("could not load the emblem {path}")),
+                    None => log(&format!("could not load the image {path}")),
                 }
             }
-            log(&format!("{} ranked emblems loaded", self.emblems.len()));
+            log(&format!("{} emblems and portraits loaded", self.emblems.len()));
         }
         self.frames += 1;
         let shown = (state.show_ranks, state.gold_visible());
@@ -164,12 +199,59 @@ impl eframe::App for Overlay {
         if (ctx.zoom_factor() - state.scale).abs() > 0.001 {
             ctx.set_zoom_factor(state.scale);
         }
-        panels::draw(ctx, &state, &self.emblems);
+        // Keep the background see-through whatever changed the window.
+        if state.anything_visible() && self.window.keep_overlay() {
+            log("window styles were changed; transparency restored");
+            ctx.request_repaint();
+        }
+        if state.page_open != self.page_was_open {
+            self.page_was_open = state.page_open;
+            // The page takes the mouse; the panels never do.
+            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(!state.page_open));
+            self.window.make_overlay();
+            // That change happens after this frame; the next frame's check
+            // (keep_overlay) repairs the styles it rewrites.
+            ctx.request_repaint();
+            log(&format!(
+                "page {}",
+                if state.page_open { "opened" } else { "closed" }
+            ));
+        }
+        if state.page_open {
+            let outcome = page::draw(ctx, &state, &self.emblems, &mut self.open_cards, self.page_pos);
+            // Saved once a drag ends, so the page opens there next time.
+            if let Some(pos) = outcome.pos {
+                let dragging = ctx.input(|i| i.pointer.any_down());
+                if !dragging && self.page_pos.is_none_or(|p| (p - pos).length() > 0.5) {
+                    if self.page_pos.is_some() || pos != page::centred_pos(ctx) {
+                        save_page_pos(pos);
+                    }
+                    self.page_pos = Some(pos);
+                }
+            }
+            if let Some(url) = &outcome.open_url {
+                log(&format!("opening {url}"));
+                page::open_url(url);
+            }
+            // The page closes when a link opens, so the browser is not
+            // hidden behind it.
+            if outcome.close || outcome.open_url.is_some() {
+                state.page_open = false;
+                if !state.anything_visible() {
+                    state.window_shown = false;
+                    self.window.set_visible(false);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                }
+                ctx.request_repaint();
+            }
+        } else {
+            panels::draw(ctx, &state, &self.emblems);
+        }
     }
 }
 
-/// `emblem-<tier>.png` and `mastery-<level>.png` files in a folder, as
-/// ("GOLD" / "MASTERY7", path).
+/// `emblem-<tier>.png`, `mastery-<level>.png` and `champ-<Name>.png` files in a folder, as
+/// ("GOLD" / "MASTERY7" / "CHAMP:Ahri", path).
 fn emblem_files(dir: &std::path::Path) -> Vec<(String, String)> {
     std::fs::read_dir(dir)
         .into_iter()
@@ -178,9 +260,14 @@ fn emblem_files(dir: &std::path::Path) -> Vec<(String, String)> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let stem = name.strip_suffix(".png")?;
-            let key = match stem.strip_prefix("emblem-") {
-                Some(tier) => tier.to_ascii_uppercase(),
-                None => format!("MASTERY{}", stem.strip_prefix("mastery-")?.parse::<u32>().ok()?),
+            let key = if let Some(tier) = stem.strip_prefix("emblem-") {
+                tier.to_ascii_uppercase()
+            } else if let Some(champ) = stem.strip_prefix("champ-") {
+                format!("CHAMP:{champ}")
+            } else if let Some(icon) = stem.strip_prefix("icon-") {
+                format!("ICON:{icon}")
+            } else {
+                format!("MASTERY{}", stem.strip_prefix("mastery-")?.parse::<u32>().ok()?)
             };
             Some((key, e.path().to_string_lossy().into_owned()))
         })
@@ -197,10 +284,14 @@ fn main() -> eframe::Result {
     // numbers (always, so they can be lined up with the real scoreboard).
     let demo_gold = args.iter().any(|a| a == "--demo-gold");
     let demo_shop = args.iter().any(|a| a == "--demo-shop");
-    let demo = demo_gold || demo_shop || args.iter().any(|a| a == "--demo");
+    let demo_page = args.iter().any(|a| a == "--demo-page");
+    let demo = demo_gold || demo_shop || demo_page || args.iter().any(|a| a == "--demo");
     if let Some(path) = args.iter().position(|a| a == "--log").and_then(|i| args.get(i + 1)) {
         if let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = LOG.set(Mutex::new(file));
+        }
+        if let Some(dir) = std::path::Path::new(path).parent() {
+            let _ = PAGE_POS_FILE.set(dir.join("overlay-page-position.txt"));
         }
     }
     let transparency = args
@@ -215,13 +306,14 @@ fn main() -> eframe::Result {
     if demo {
         let mut s = state.lock().unwrap();
         s.demo = true;
+        s.window_shown = true; // the demo window starts visible
         for m in panels::demo_messages() {
             s.apply(m);
         }
         if let Some(dir) = args.iter().position(|a| a == "--emblems").and_then(|i| args.get(i + 1)) {
             s.apply(Message::Emblems { files: emblem_files(std::path::Path::new(dir)) });
         }
-        s.show_ranks = !demo_gold && !demo_shop;
+        s.show_ranks = !demo_gold && !demo_shop && !demo_page;
         s.show_gold = demo_gold;
         if demo_shop {
             // The default 16:9 layout (Settings > Teamfight Tactics can move it).
@@ -229,6 +321,10 @@ fn main() -> eframe::Result {
                 .map(|i| proto::ShopSlot { rect: (0.2505 + 0.1051 * i as f32, 0.858, 0.101, 0.134), tagged: i == 1 || i == 3, name: String::new() })
                 .collect();
             s.apply(Message::Shop { slots, outline: true });
+        }
+        if demo_page {
+            s.live = page::demo_live();
+            s.page_open = true;
         }
         println!("Showing demo panels. Press Ctrl+C in this window to close the overlay.");
     }
@@ -256,7 +352,12 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             let window = platform::Window::from_creation(cc);
             // Panels grow to fit their text; nothing on the overlay wraps.
-            cc.egui_ctx.all_styles_mut(|s| s.wrap_mode = Some(egui::TextWrapMode::Extend));
+            cc.egui_ctx.all_styles_mut(|s| {
+                s.wrap_mode = Some(egui::TextWrapMode::Extend);
+                // Text is not selectable, so dragging over it moves the page.
+                s.interaction.selectable_labels = false;
+            });
+            panels::install_fonts(&cc.egui_ctx);
             log(&format!("window created, native handle found: {}", window.is_valid()));
             window.make_overlay();
             log(&format!("window after setup: {}", window.describe()));
@@ -270,7 +371,11 @@ fn main() -> eframe::Result {
                         let mut s = state.lock().unwrap();
                         let changed = s.tab_held != held;
                         s.tab_held = held;
-                        changed.then(|| s.anything_visible())
+                        let visible = s.anything_visible();
+                        if changed {
+                            s.window_shown = visible;
+                        }
+                        changed.then_some(visible)
                     };
                     if let Some(visible) = changed {
                         window.set_visible(visible);
@@ -296,26 +401,49 @@ fn main() -> eframe::Result {
                             Message::Show { ranks, gold } => log(&format!("received show: ranks {ranks}, gold {gold}")),
                             Message::Config { .. } => log("received config"),
                             Message::Shop { slots, outline } => log(&format!("received shop: {} tagged, outline {outline}", slots.iter().filter(|s| s.tagged).count())),
+                            // Arrives several times a second: not logged.
+                            Message::Live(_) => {}
+                            Message::TogglePage => log("received page toggle"),
                         }
-                        let visible = {
+                        let (visible, changed) = {
                             let mut s = thread_state.lock().unwrap();
                             s.apply(msg);
-                            s.anything_visible()
+                            let visible = s.anything_visible();
+                            let changed = s.window_shown != visible;
+                            s.window_shown = visible;
+                            (visible, changed)
                         };
                         // Hidden entirely when there is nothing to draw, so the
                         // overlay costs nothing most of the time.
                         // Shown without activating so the game keeps focus; the
                         // UI library is told as well so it paints the window.
-                        window.set_visible(visible);
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(visible));
-                        ctx.request_repaint();
+                        // Only told when it changes, and only repainted when
+                        // something shows: a hidden full-screen window drawn
+                        // several times a second would cost the game frames.
+                        if changed {
+                            window.set_visible(visible);
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(visible));
+                            ctx.request_repaint();
+                        } else if visible {
+                            ctx.request_repaint();
+                        }
                     }
                     // The app closed our input: it is gone or the game ended.
                     log("input closed, exiting");
                     std::process::exit(0);
                 });
             }
-            Ok(Box::new(Overlay { state, placed: false, frames: 0, last_shown: (false, false), window, emblems: Default::default() }))
+            Ok(Box::new(Overlay {
+                state,
+                placed: false,
+                frames: 0,
+                last_shown: (false, false),
+                page_was_open: false,
+                open_cards: Default::default(),
+                window,
+                emblems: Default::default(),
+                page_pos: load_page_pos(),
+            }))
         }),
     )
 }

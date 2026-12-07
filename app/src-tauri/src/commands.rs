@@ -21,6 +21,12 @@ pub fn list_matches(state: State<AppState>) -> Result<Vec<MatchSummary>, String>
     lib(&state)?.list_matches().map_err(|e| e.to_string())
 }
 
+/// The players of a batch of matches, for the match history page.
+#[tauri::command]
+pub fn match_players(state: State<AppState>, ids: Vec<i64>) -> Result<Vec<(i64, Vec<PlayerRow>)>, String> {
+    lib(&state)?.players_for(&ids).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 pub struct MatchDetails {
     #[serde(rename = "match")]
@@ -56,7 +62,9 @@ pub fn create_clip(state: State<AppState>, match_id: i64, start: f64, end: f64, 
     if !ffmpeg.is_available() {
         return Err("ffmpeg was not found. Install it (winget install Gyan.FFmpeg) or set its path in Settings.".into());
     }
-    manage::create_clip(&lib, &ffmpeg, &state.base_dir, match_id, start, end, &title, now_unix())
+    let clip = manage::create_clip(&lib, &ffmpeg, &state.base_dir, match_id, start, end, &title, now_unix())?;
+    state.cloud.kick();
+    Ok(clip)
 }
 
 /// How many ms a match's sound is moved earlier now, and the setting new
@@ -147,17 +155,24 @@ pub fn rename_clip(state: State<AppState>, id: i64, title: String) -> Result<(),
     if title.is_empty() {
         return Err("A clip needs a name.".into());
     }
-    lib(&state)?.rename_clip(id, title).map_err(|_| "That clip no longer exists.".to_string())
+    lib(&state)?.rename_clip(id, title).map_err(|_| "That clip no longer exists.".to_string())?;
+    state.cloud.kick();
+    Ok(())
 }
 
 #[tauri::command]
 pub fn set_favorite(state: State<AppState>, id: i64, favorite: bool) -> Result<(), String> {
-    lib(&state)?.set_favorite(id, favorite).map_err(|_| "That clip no longer exists.".to_string())
+    lib(&state)?.set_favorite(id, favorite).map_err(|_| "That clip no longer exists.".to_string())?;
+    // A new favorite goes online (and an old one leaves) with the next upload.
+    state.cloud.kick();
+    Ok(())
 }
 
 #[tauri::command]
 pub fn delete_clip(state: State<AppState>, id: i64) -> Result<(), String> {
-    manage::delete_clip(&lib(&state)?, id)
+    manage::delete_clip(&lib(&state)?, id)?;
+    state.cloud.kick();
+    Ok(())
 }
 
 #[tauri::command]
@@ -173,7 +188,9 @@ pub fn delete_match(state: State<AppState>, match_id: i64) -> Result<(), String>
     if state.status.lock().unwrap().match_id == Some(match_id) {
         return Err("This match is still being recorded.".into());
     }
-    manage::delete_match(&lib(&state)?, match_id)
+    manage::delete_match(&lib(&state)?, match_id)?;
+    state.cloud.kick();
+    Ok(())
 }
 
 #[tauri::command]
@@ -512,6 +529,18 @@ pub fn champion_icons(state: State<AppState>, names: Vec<String>) -> std::collec
     out
 }
 
+/// Summoner profile icon image files by icon id, for the ids that have one;
+/// downloaded once and cached in the data folder.
+#[tauri::command(async)]
+pub fn profile_icons(state: State<AppState>, ids: Vec<u32>) -> std::collections::HashMap<u32, String> {
+    let cache = state.base_dir.join("ddragon");
+    ids.into_iter()
+        .filter(|&i| i > 0)
+        .take(16)
+        .filter_map(|i| league::ddragon::profile_icon(&cache, i).map(|p| (i, p.to_string_lossy().into_owned())))
+        .collect()
+}
+
 /// Ranked emblem image files by tier (as given), for the tiers that have one.
 #[tauri::command]
 pub fn rank_icons(state: State<AppState>, tiers: Vec<String>) -> std::collections::HashMap<String, String> {
@@ -648,6 +677,7 @@ pub fn outplayed_import(app: AppHandle, state: State<AppState>) -> Result<Import
     for f in report.failed.iter().take(20) {
         crate::log(&state.base_dir, &format!("not imported: {f}"));
     }
+    state.cloud.kick();
     Ok(ImportResult { matches: report.matches, clips: report.clips, failed: report.failed.into_iter().take(5).collect() })
 }
 
@@ -679,6 +709,7 @@ pub fn fill_champions(state: State<AppState>) -> Result<FillResult, String> {
     let backups = engine::outplayed::backup_files();
     let meta = engine::outplayed::load();
     let applied = engine::outplayed::apply(&mut lib, &meta, &name_of).map_err(|e| e.to_string())?;
+    state.cloud.kick();
     crate::log(&state.base_dir, &format!(
         "Outplayed records ({}): {} sessions, {} clips known; {} matches filled in, {} moments added",
         engine::outplayed::describe(&backups), meta.sessions.len(), meta.clips.len(), applied.matches, applied.moments
@@ -698,6 +729,74 @@ pub fn fill_champions(state: State<AppState>) -> Result<FillResult, String> {
     result.oldest = history.iter().map(|g| g.created).min();
     crate::log(&state.base_dir, &format!("match history: {} games read (oldest {:?}), {} matches filled in, {} still without a champion", result.history, result.oldest, result.filled, result.remaining));
     Ok(result)
+}
+
+#[derive(Serialize)]
+pub struct DetectResult {
+    filled: usize,
+    needed: usize,
+    stopped: bool,
+    /// Why it stopped by itself (a game started), if it did.
+    reason: Option<String>,
+}
+
+/// Recognise the champion of imported matches that still have none from the
+/// ability icons in their clips, reporting "detect-progress". Matches are
+/// saved as they are recognised; `stop_detect` ends it early.
+#[tauri::command(async)]
+pub fn detect_champions(app: AppHandle, state: State<AppState>) -> Result<DetectResult, String> {
+    use std::sync::atomic::Ordering;
+    let in_game = || state.status.lock().unwrap().match_id.is_some();
+    if in_game() {
+        return Err("A match is being recorded. Recognise champions after the game.".into());
+    }
+    let mut lib = lib(&state)?;
+    let ffmpeg = Ffmpeg::locate(lib.settings().map_err(|e| e.to_string())?.ffmpeg_path.as_deref());
+    if !ffmpeg.is_available() {
+        return Err("ffmpeg was not found (see Settings → Hotkey and tools).".into());
+    }
+    let _ = app.emit("detect-progress", ImportProgress { stage: "Getting the ability icons", done: 0, total: 1, game_start: 0 });
+    let icons = league::ddragon::ability_icons(&state.base_dir.join("ddragon")).ok_or("Could not get the ability icons from Riot's Data Dragon (no internet connection?).")?;
+    let m = engine::champdetect::matcher(&icons);
+    // Places found by earlier versions could be in the scenery: start afresh.
+    let _ = std::fs::remove_file(state.base_dir.join("champion-layouts.json"));
+    let layouts_file = state.base_dir.join("champion-layouts-2.json");
+    let mut layouts = engine::champdetect::Layouts::load(&layouts_file);
+    state.detect_stop.store(false, Ordering::Relaxed);
+    let mut last = (0usize, "");
+    let mut game_started = false;
+    let report = engine::champdetect::run(&mut lib, &ffmpeg, &m, &mut layouts, &layouts_file, &state.detect_stop, &mut |p| {
+        // It uses every core, so give way to a game.
+        if in_game() {
+            game_started = true;
+            state.detect_stop.store(true, Ordering::Relaxed);
+        }
+        let step = (p.total / 200).max(1);
+        if p.stage != last.1 || p.done == p.total || p.done >= last.0 + step || p.done < last.0 {
+            last = (p.done, p.stage);
+            let _ = app.emit("detect-progress", ImportProgress { stage: p.stage, done: p.done, total: p.total, game_start: p.game_start });
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    crate::log(&state.base_dir, &format!(
+        "recognised champions from video: {} of {} matches filled in, {} ability bar layouts known ({} new){}",
+        report.filled, report.needed, layouts.count(), report.layouts_found, if report.stopped { ", stopped early" } else { "" }
+    ));
+    for note in &report.notes {
+        crate::log(&state.base_dir, &format!("  {note}"));
+    }
+    state.cloud.kick();
+    Ok(DetectResult {
+        filled: report.filled,
+        needed: report.needed,
+        stopped: report.stopped,
+        reason: game_started.then(|| "A game started.".to_string()),
+    })
+}
+
+#[tauri::command]
+pub fn stop_detect(state: State<AppState>) {
+    state.detect_stop.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 // ---------------------------------------------------------------- updates
@@ -1942,4 +2041,128 @@ pub fn tft_twitch_vods(state: State<AppState>, riot_id: String) -> Result<Vec<tf
     let mut vods = twitch.vods(&tracked.twitch)?;
     tft::twitch::place_games(&mut vods, store.games.get(&riot_id).map(Vec::as_slice).unwrap_or_default());
     Ok(vods)
+}
+
+// ---- online match history
+
+#[derive(Serialize)]
+pub struct CloudInfo {
+    signed_in: bool,
+    email: String,
+    /// Matches uploaded so far.
+    uploaded: usize,
+    #[serde(flatten)]
+    status: crate::cloud_sync::CloudStatus,
+}
+
+#[tauri::command]
+pub fn cloud_status(state: State<AppState>) -> Result<CloudInfo, String> {
+    let lib = lib(&state)?;
+    let session = cloud::load_session(&lib);
+    let mut status = state.cloud.status.lock().unwrap().clone();
+    if let Ok(clips) = lib.cloud_clips() {
+        status.clips_online = clips.len();
+        status.clips_bytes = clips.values().map(|c| c.2).sum();
+    }
+    Ok(CloudInfo {
+        signed_in: session.is_some(),
+        email: session.map(|s| s.email).unwrap_or_default(),
+        uploaded: lib.cloud_synced().map(|m| m.len()).unwrap_or(0),
+        status,
+    })
+}
+
+/// Email a sign-in code. Stores the project URL and key in the settings.
+#[tauri::command(async)]
+pub fn cloud_send_code(state: State<AppState>, url: String, anon_key: String, email: String) -> Result<(), String> {
+    let config = cloud::Config::new(&url, &anon_key).map_err(|e| e.to_string())?;
+    let lib = lib(&state)?;
+    let mut settings = lib.settings().map_err(|e| e.to_string())?;
+    settings.cloud.url = config.url.clone();
+    settings.cloud.anon_key = config.anon_key.clone();
+    lib.save_settings(&settings).map_err(|e| e.to_string())?;
+    cloud::Client::new(config).and_then(|c| c.send_code(&email)).map_err(|e| e.to_string())
+}
+
+/// Sign in with email and password (set on the website), then upload the
+/// library. Stores the project URL and key in the settings.
+#[tauri::command(async)]
+pub fn cloud_sign_in(state: State<AppState>, url: String, anon_key: String, email: String, password: String) -> Result<(), String> {
+    let config = cloud::Config::new(&url, &anon_key).map_err(|e| e.to_string())?;
+    let lib = lib(&state)?;
+    let mut settings = lib.settings().map_err(|e| e.to_string())?;
+    settings.cloud.url = config.url.clone();
+    settings.cloud.anon_key = config.anon_key.clone();
+    lib.save_settings(&settings).map_err(|e| e.to_string())?;
+    let session = cloud::Client::new(config).and_then(|c| c.sign_in_password(&email, &password)).map_err(|e| e.to_string())?;
+    signed_in(&state, &lib, session)
+}
+
+fn signed_in(state: &AppState, lib: &Library, session: cloud::Session) -> Result<(), String> {
+    // Another account (or project) holds none of what was uploaded before.
+    if cloud::load_session(lib).is_none_or(|old| old.user_id != session.user_id) {
+        lib.clear_cloud_synced().map_err(|e| e.to_string())?;
+    }
+    cloud::save_session(lib, &session).map_err(|e| e.to_string())?;
+    crate::log(&state.base_dir, "online history: signed in");
+    state.cloud.upload(false);
+    Ok(())
+}
+
+/// Sign in with the emailed code, then upload the library.
+#[tauri::command(async)]
+pub fn cloud_verify(state: State<AppState>, email: String, code: String) -> Result<(), String> {
+    let lib = lib(&state)?;
+    let settings = lib.settings().map_err(|e| e.to_string())?;
+    let client = cloud::Config::new(&settings.cloud.url, &settings.cloud.anon_key).and_then(cloud::Client::new).map_err(|e| e.to_string())?;
+    let session = client.verify(&email, &code).map_err(|e| e.to_string())?;
+    signed_in(&state, &lib, session)
+}
+
+/// Upload changes now, or every match again with `full`.
+#[tauri::command]
+pub fn cloud_upload(state: State<AppState>, full: bool) {
+    state.cloud.upload(full);
+}
+
+#[tauri::command]
+pub fn cloud_stop(state: State<AppState>) {
+    state.cloud.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Sign out here. What was uploaded stays online.
+#[tauri::command]
+pub fn cloud_sign_out(state: State<AppState>) -> Result<(), String> {
+    state.cloud.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    cloud::sign_out(&lib(&state)?).map_err(|e| e.to_string())?;
+    crate::log(&state.base_dir, "online history: signed out");
+    Ok(())
+}
+
+/// Every match with the facts the analytics page works from.
+#[tauri::command(async)]
+pub fn insight_matches(state: State<AppState>) -> Result<Vec<library::insights::InsightMatch>, String> {
+    library::insights::all(&lib(&state)?).map_err(|e| e.to_string())
+}
+
+/// Cut every clip again from its match's recording, where that is still kept,
+/// so its sound is in step with the picture (older cuts could be up to a
+/// second apart). Reports progress as "recut-progress".
+#[tauri::command(async)]
+pub fn recut_clips(app: AppHandle, state: State<AppState>) -> Result<manage::RecutReport, String> {
+    let lib = lib(&state)?;
+    let ffmpeg = Ffmpeg::locate(lib.settings().map_err(|e| e.to_string())?.ffmpeg_path.as_deref());
+    if !ffmpeg.is_available() {
+        return Err("ffmpeg was not found (see Settings › Hotkey and tools).".into());
+    }
+    let recording = state.status.lock().unwrap().match_id;
+    let report = manage::recut_clips(&lib, &ffmpeg, recording, &mut |done, total| {
+        let _ = app.emit("recut-progress", (done, total));
+    })?;
+    state.cloud.kick();
+    crate::log(&state.base_dir, &format!("clips cut again: {} done, {} without a recording, {} failed", report.recut, report.no_recording, report.failed.len()));
+    for f in report.failed.iter().take(20) {
+        crate::log(&state.base_dir, &format!("  not cut again: {f}"));
+    }
+    Ok(report)
 }

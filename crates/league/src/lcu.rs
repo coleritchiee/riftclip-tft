@@ -275,6 +275,16 @@ pub fn riot_id_from_summoner(v: &Value) -> Option<(String, String)> {
     (!name.is_empty()).then(|| (name.to_string(), tag.to_string()))
 }
 
+/// The account level in a summoner record (0 when missing).
+pub fn summoner_level(v: &Value) -> u32 {
+    v.get("summonerLevel").and_then(Value::as_u64).unwrap_or(0) as u32
+}
+
+/// The profile icon id in a summoner record (0 when missing).
+pub fn profile_icon(v: &Value) -> u32 {
+    v.get("profileIconId").and_then(Value::as_u64).unwrap_or(0) as u32
+}
+
 /// A player's mastery of one champion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Mastery {
@@ -340,6 +350,88 @@ pub fn parse_match_history(v: &Value, my_puuid: &str) -> Vec<HistoryGame> {
                 assists: int(mine, "/stats/assists"),
                 cs: int(mine, "/stats/totalMinionsKilled") + int(mine, "/stats/neutralMinionsKilled"),
             })
+        })
+        .collect()
+}
+
+/// What a player ended a game with, from the League client's record of it:
+/// items, summoner spells, runes and the end-of-game numbers.
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PlayerBuild {
+    /// The seven item slots, the last being the trinket; 0 for an empty slot.
+    pub items: Vec<i64>,
+    /// The two summoner spells (Data Dragon summoner keys by number).
+    pub spells: Vec<i64>,
+    /// Keystone rune, then the primary and secondary rune trees.
+    pub keystone: i64,
+    pub primary: i64,
+    pub secondary: i64,
+    /// All six chosen runes, keystone first.
+    pub perks: Vec<i64>,
+    /// Damage dealt to champions and taken, gold earned.
+    pub damage: i64,
+    pub taken: i64,
+    pub gold: i64,
+    pub vision: i64,
+    pub wards: i64,
+    pub level: i64,
+    /// Largest multikill (2 = double ... 5 = penta).
+    pub multikill: i64,
+}
+
+/// One player of a game in the client's record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GamePlayer {
+    /// "Name#TAG", or empty when the record has no Riot ID.
+    pub riot_id: String,
+    pub puuid: String,
+    pub champion_id: i64,
+    /// "ORDER" (blue) or "CHAOS" (red).
+    pub team: String,
+    pub build: PlayerBuild,
+}
+
+/// Parse `/lol-match-history/v1/games/{gameId}`: every player with their build.
+pub fn parse_game(v: &Value) -> Vec<GamePlayer> {
+    let int = |v: &Value, p: &str| v.pointer(p).and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64))).unwrap_or(0);
+    let text = |v: &Value, p: &str| v.pointer(p).and_then(Value::as_str).unwrap_or("").to_string();
+    let idents = v.get("participantIdentities").and_then(Value::as_array).cloned().unwrap_or_default();
+    let parts = v.get("participants").and_then(Value::as_array).cloned().unwrap_or_default();
+    parts
+        .iter()
+        .map(|p| {
+            let pid = int(p, "/participantId");
+            let ident = idents.iter().find(|i| int(i, "/participantId") == pid);
+            let (name, tag, puuid) = ident.map_or((String::new(), String::new(), String::new()), |i| {
+                (text(i, "/player/gameName"), text(i, "/player/tagLine"), text(i, "/player/puuid"))
+            });
+            let s = |k: &str| int(p, &format!("/stats/{k}"));
+            GamePlayer {
+                riot_id: if name.is_empty() || tag.is_empty() { String::new() } else { format!("{name}#{tag}") },
+                puuid,
+                champion_id: int(p, "/championId"),
+                team: match int(p, "/teamId") {
+                    100 => "ORDER".into(),
+                    200 => "CHAOS".into(),
+                    _ => String::new(),
+                },
+                build: PlayerBuild {
+                    items: (0..7).map(|i| s(&format!("item{i}"))).collect(),
+                    spells: vec![int(p, "/spell1Id"), int(p, "/spell2Id")],
+                    keystone: s("perk0"),
+                    primary: s("perkPrimaryStyle"),
+                    secondary: s("perkSubStyle"),
+                    perks: (0..6).map(|i| s(&format!("perk{i}"))).collect(),
+                    damage: s("totalDamageDealtToChampions"),
+                    taken: s("totalDamageTaken"),
+                    gold: s("goldEarned"),
+                    vision: s("visionScore"),
+                    wards: s("wardsPlaced"),
+                    level: s("champLevel"),
+                    multikill: s("largestMultiKill"),
+                },
+            }
         })
         .collect()
 }
@@ -541,5 +633,37 @@ mod mastery_tests {
         let wrapped = json!({"masteries": [{"championId": 1, "championLevel": 3, "championPoints": 9000}]});
         assert_eq!(parse_mastery(&wrapped)[&1].level, 3);
         assert!(parse_mastery(&json!({"errorCode": "x"})).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod game_tests {
+    use super::*;
+
+    #[test]
+    fn reads_every_players_build() {
+        let v = serde_json::json!({
+            "gameId": 77,
+            "participantIdentities": [
+                {"participantId": 1, "player": {"gameName": "Me", "tagLine": "NA1", "puuid": "p1"}},
+                {"participantId": 2, "player": {"gameName": "Foe", "tagLine": "EUW", "puuid": "p2"}}
+            ],
+            "participants": [
+                {"participantId": 1, "teamId": 100, "championId": 103, "spell1Id": 4, "spell2Id": 14,
+                 "stats": {"item0": 3089, "item1": 3020, "item2": 0, "item3": 0, "item4": 0, "item5": 0, "item6": 3340,
+                           "perk0": 8112, "perk1": 8139, "perk2": 8138, "perk3": 8135, "perk4": 8226, "perk5": 8210,
+                           "perkPrimaryStyle": 8100, "perkSubStyle": 8200, "totalDamageDealtToChampions": 21450,
+                           "totalDamageTaken": 15000, "goldEarned": 11800, "visionScore": 21, "wardsPlaced": 9, "champLevel": 15, "largestMultiKill": 3}},
+                {"participantId": 2, "teamId": 200, "championId": 238, "spell1Id": 4, "spell2Id": 12, "stats": {}}
+            ]
+        });
+        let g = parse_game(&v);
+        assert_eq!(g.len(), 2);
+        assert_eq!((g[0].riot_id.as_str(), g[0].team.as_str(), g[0].champion_id), ("Me#NA1", "ORDER", 103));
+        assert_eq!(g[0].build.items, vec![3089, 3020, 0, 0, 0, 0, 3340]);
+        assert_eq!(g[0].build.spells, vec![4, 14]);
+        assert_eq!((g[0].build.keystone, g[0].build.primary, g[0].build.secondary), (8112, 8100, 8200));
+        assert_eq!((g[0].build.damage, g[0].build.level, g[0].build.multikill), (21450, 15, 3));
+        assert_eq!((g[1].team.as_str(), g[1].build.damage, g[1].build.items.len()), ("CHAOS", 0, 7));
     }
 }

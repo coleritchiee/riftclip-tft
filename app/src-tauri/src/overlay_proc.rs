@@ -2,10 +2,24 @@
 
 use std::io::Write;
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 pub struct OverlayProcess {
     child: Child,
-    stdin: Option<ChildStdin>,
+    stdin: OverlaySender,
+}
+
+/// Writes messages to the overlay; can be handed to other threads.
+#[derive(Clone)]
+pub struct OverlaySender(Arc<Mutex<Option<ChildStdin>>>);
+
+impl OverlaySender {
+    /// Returns false if the overlay is no longer there.
+    pub fn send(&self, message: &proto::Message) -> bool {
+        let mut guard = self.0.lock().unwrap();
+        let Some(stdin) = guard.as_mut() else { return false };
+        writeln!(stdin, "{}", message.to_line()).and_then(|_| stdin.flush()).is_ok()
+    }
 }
 
 impl OverlayProcess {
@@ -27,20 +41,23 @@ impl OverlayProcess {
         }
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
         let stdin = child.stdin.take();
-        Ok(OverlayProcess { child, stdin })
+        Ok(OverlayProcess { child, stdin: OverlaySender(Arc::new(Mutex::new(stdin))) })
     }
 
     /// Returns false if the overlay is no longer there.
     pub fn send(&mut self, message: &proto::Message) -> bool {
-        let Some(stdin) = self.stdin.as_mut() else { return false };
-        writeln!(stdin, "{}", message.to_line()).and_then(|_| stdin.flush()).is_ok()
+        self.stdin.send(message)
+    }
+
+    pub fn sender(&self) -> OverlaySender {
+        self.stdin.clone()
     }
 }
 
 impl Drop for OverlayProcess {
     fn drop(&mut self) {
         // Closing its input makes the overlay exit on its own; kill is the backstop.
-        self.stdin.take();
+        self.stdin.0.lock().unwrap().take();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

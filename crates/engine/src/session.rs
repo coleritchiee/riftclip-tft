@@ -591,6 +591,8 @@ fn player_rows(data: &AllGameData, ranks: &[RankedPlayer]) -> Vec<PlayerRow> {
                 cs: p.scores.creep_score as i64,
                 mastery_level: mastery.level,
                 mastery_points: mastery.points,
+                profile_icon: ranked.map_or(0, |r| r.icon as i64),
+                build: None,
             }
         })
         .collect()

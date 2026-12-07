@@ -2,10 +2,15 @@
 
 use eframe::egui::Color32;
 
-pub const GOOD: Color32 = Color32::from_rgb(92, 214, 140);
-pub const BAD: Color32 = Color32::from_rgb(240, 110, 110);
-pub const NEUTRAL: Color32 = Color32::from_rgb(200, 204, 212);
-pub const DIM: Color32 = Color32::from_rgb(140, 146, 158);
+// The library window's Frost Glass palette.
+pub const GOOD: Color32 = Color32::from_rgb(111, 214, 166);
+pub const BAD: Color32 = Color32::from_rgb(242, 128, 140);
+pub const NEUTRAL: Color32 = Color32::from_rgb(201, 210, 218);
+pub const DIM: Color32 = Color32::from_rgb(154, 168, 181);
+/// Primary text.
+pub const INK: Color32 = Color32::from_rgb(238, 243, 247);
+/// The one accent: marks you.
+pub const FROST: Color32 = Color32::from_rgb(158, 223, 251);
 
 /// "+1.2k", "-350", "0".
 /// "M7 · 245k" for a champion mastery; empty when unknown.

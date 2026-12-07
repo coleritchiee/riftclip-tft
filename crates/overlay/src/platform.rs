@@ -68,12 +68,15 @@ impl Window {
         let hwnd = HWND(self.0 as *mut core::ffi::c_void);
         unsafe {
             // Never take focus, stay out of the taskbar and Alt+Tab. Click-through
-            // is left to the windowing library (it sets the layered and
-            // transparent styles itself).
+            // is left to the windowing library. Layered is what makes the
+            // colour key (or alpha) work; the library sets it with
+            // click-through but drops it when the window takes the mouse (the
+            // in-game page), which showed the black background, so it is
+            // always set here.
+            let layered = if mode() == Transparency::Untouched { 0 } else { WS_EX_LAYERED.0 };
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
-            // Click-through makes the window layered; a layered window draws
-            // nothing until its transparency has been set.
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0 | layered) as isize);
+            // A layered window draws nothing until its transparency has been set.
             if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize != 0 {
                 match mode() {
                     Transparency::ColorKey => {
@@ -87,6 +90,32 @@ impl Window {
             }
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         }
+    }
+
+    /// Put the overlay's window styles back if something changed them (the
+    /// windowing library rewrites them when the mouse is taken or released).
+    /// Cheap enough to call every frame. Returns true when it had to.
+    #[cfg(windows)]
+    pub fn keep_overlay(&self) -> bool {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
+        if self.0 == 0 {
+            return false;
+        }
+        let hwnd = HWND(self.0 as *mut core::ffi::c_void);
+        let layered = if mode() == Transparency::Untouched { 0 } else { WS_EX_LAYERED.0 };
+        let want = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0 | layered) as isize;
+        let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        if ex & want == want {
+            return false;
+        }
+        self.make_overlay();
+        true
+    }
+
+    #[cfg(not(windows))]
+    pub fn keep_overlay(&self) -> bool {
+        false
     }
 
     /// Window facts for the diagnostic log.

@@ -1,6 +1,6 @@
 //! Manual clip cutting and deletions, against real files and the real ffmpeg.
 
-use engine::manage::{create_clip, delete_clip, delete_match, delete_recording};
+use engine::manage::{create_clip, delete_clip, delete_match, delete_recording, recut_clips};
 use library::{Ffmpeg, Library, NewMatch};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -107,4 +107,40 @@ fn deleting_a_match_removes_its_recording_file() {
     lib.set_recording(id, Some(rec.to_str().unwrap()), 5).unwrap();
     delete_match(&lib, id).unwrap();
     assert!(!rec.exists());
+}
+
+#[test]
+fn clips_are_cut_again_from_their_recording() {
+    if !have_ffmpeg() {
+        eprintln!("skipping: ffmpeg/ffprobe not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (lib, id, _rec) = setup(dir.path());
+    let ff = Ffmpeg::new("ffmpeg");
+    let clip = create_clip(&lib, &ff, dir.path(), id, 5.5, 11.0, "Kill", 1).unwrap();
+    // As an older version stored it: the start asked for, not the keyframe.
+    lib.set_clip_start(clip.id, 5.5).unwrap();
+    std::fs::write(&clip.path, b"old file").unwrap();
+    // A clip from a match whose recording is gone, and one with no match.
+    let other = lib.insert_match(&NewMatch { started_at: 50, champion: "Zed".into(), ..Default::default() }).unwrap();
+    let orphan = dir.path().join("orphan.mp4");
+    std::fs::write(&orphan, b"x").unwrap();
+    for m in [Some(other), None] {
+        lib.insert_clip(&library::NewClip { match_id: m, start: 1.0, end: 4.0, path: orphan.to_str().unwrap().into(), thumbnail_path: None, title: "Old".into(), auto: true, created_at: 1 }).unwrap();
+    }
+
+    let mut seen = Vec::new();
+    let r = recut_clips(&lib, &ff, None, &mut |d, t| seen.push((d, t))).unwrap();
+    assert_eq!((r.recut, r.no_recording, r.failed.len()), (1, 2, 0), "{r:?}");
+    assert_eq!(seen.last(), Some(&(1, 1)));
+    let after = lib.get_clip(clip.id).unwrap();
+    assert!(after.start <= 5.5 && 5.5 - after.start < 1.1, "starts on the keyframe before 5.5 s: {}", after.start);
+    let d = duration(Path::new(&after.path));
+    assert!((d - (11.0 - after.start)).abs() < 0.2, "a real clip again: {d} s");
+    assert!(!Path::new(&after.path).with_extension("recut.mp4").exists(), "no temporary file left");
+
+    // The match being recorded is left alone.
+    let r = recut_clips(&lib, &ff, Some(id), &mut |_, _| {}).unwrap();
+    assert_eq!((r.recut, r.no_recording), (0, 3));
 }

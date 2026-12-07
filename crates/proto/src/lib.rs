@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// Raised whenever the messages change, so the app can tell when
 /// `riftclip-overlay` was built from older code (`riftclip-overlay --protocol`
 /// prints it).
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 9;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -19,6 +19,10 @@ pub enum Message {
     Gold(Gold),
     /// Which panels are visible. With both off the overlay window is hidden.
     Show { ranks: bool, gold: bool },
+    /// Everyone's live numbers from the game, for the in-game page.
+    Live(Live),
+    /// Open or close the in-game page (its hotkey was pressed).
+    TogglePage,
     /// Panel placement: top-left corners as fractions of the screen, a size
     /// factor, and where the scoreboard's rows are for the gold numbers.
     Config {
@@ -89,6 +93,44 @@ pub struct RankRow {
     /// Mastery of the champion played (0 when unknown).
     pub mastery_level: i64,
     pub mastery_points: i64,
+    /// The player's op.gg page; empty without a full Riot ID.
+    pub opgg: String,
+    /// Account (summoner) level; 0 when unknown.
+    pub account_level: u32,
+    /// Profile icon id (its image arrives as emblem "ICON:<id>"); 0 when unknown.
+    pub profile_icon: u32,
+}
+
+/// The live game, as the in-game page shows it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Live {
+    /// Seconds since the game started.
+    pub game_time: f64,
+    pub players: Vec<LivePlayer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LivePlayer {
+    /// True for the local player's team.
+    pub ally: bool,
+    pub is_me: bool,
+    /// Riot ID game name, or the summoner name.
+    pub name: String,
+    pub champion: String,
+    /// "TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY" or empty.
+    pub position: String,
+    pub level: u32,
+    pub kills: u32,
+    pub deaths: u32,
+    pub assists: u32,
+    pub cs: u32,
+    /// What their items cost.
+    pub item_gold: u32,
+    pub dead: bool,
+    /// Item names, in inventory order.
+    pub items: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -158,6 +200,9 @@ mod tests {
                     wins: 30,
                     mastery_level: 7,
                     mastery_points: 245_000,
+                    opgg: "https://www.op.gg/summoners/na/Mid%20Me-NA1".into(),
+                    account_level: 312,
+                    profile_icon: 4568,
                 }],
             },
             Message::Gold(Gold {
@@ -166,6 +211,22 @@ mod tests {
                 team_diff: 783,
             }),
             Message::Show { ranks: true, gold: false },
+            Message::TogglePage,
+            Message::Live(Live {
+                game_time: 312.5,
+                players: vec![LivePlayer {
+                    ally: true,
+                    is_me: true,
+                    name: "Mid Me".into(),
+                    champion: "Ahri".into(),
+                    level: 9,
+                    kills: 3,
+                    cs: 88,
+                    item_gold: 3100,
+                    items: vec!["Luden's Companion".into()],
+                    ..Default::default()
+                }],
+            }),
             Message::Config { ranks_pos: (0.3, 0.2), gold_pos: (0.01, 0.3), scale: 1.25, scoreboard: Scoreboard::default() },
         ];
         for m in messages {

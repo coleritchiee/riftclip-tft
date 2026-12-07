@@ -1,0 +1,518 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T20:31:40Z",
+  "title": "Design System: Riftclip",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Rift Blue",
+        "canonical": "#6170f5",
+        "tonalRamp": [
+          "#141737",
+          "#1f2560",
+          "#2d3594",
+          "#4351d0",
+          "#6170f5",
+          "#8a95f8",
+          "#b6bdfb",
+          "#e2e5fe"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Rift Blue Lift",
+        "canonical": "#7481f7"
+      },
+      "accent-text": {
+        "role": "primary",
+        "displayName": "Rift Blue Text",
+        "canonical": "#a3abff"
+      },
+      "accent-soft": {
+        "role": "primary",
+        "displayName": "Rift Blue Wash",
+        "canonical": "rgba(97, 112, 245, .16)"
+      },
+      "win-green": {
+        "role": "secondary",
+        "displayName": "Win Green",
+        "canonical": "#3fcf8e",
+        "tonalRamp": [
+          "#0b2a1c",
+          "#11452f",
+          "#186645",
+          "#24945f",
+          "#3fcf8e",
+          "#74dcac",
+          "#a9e9ca",
+          "#ddf7ea"
+        ]
+      },
+      "loss-red": {
+        "role": "secondary",
+        "displayName": "Loss Red",
+        "canonical": "#f2596b",
+        "tonalRamp": [
+          "#33101a",
+          "#561a26",
+          "#862638",
+          "#c23a50",
+          "#f2596b",
+          "#f58593",
+          "#f9b2bb",
+          "#fde2e6"
+        ]
+      },
+      "win-green-soft": {
+        "role": "secondary",
+        "displayName": "Win Wash",
+        "canonical": "rgba(63, 207, 142, .13)"
+      },
+      "loss-red-soft": {
+        "role": "secondary",
+        "displayName": "Loss Wash",
+        "canonical": "rgba(242, 89, 107, .13)"
+      },
+      "gold": {
+        "role": "tertiary",
+        "displayName": "Objective Gold",
+        "canonical": "#e8b34b",
+        "tonalRamp": [
+          "#2e210a",
+          "#4d3812",
+          "#76561c",
+          "#b0812c",
+          "#e8b34b",
+          "#efc87a",
+          "#f5dcaa",
+          "#fbf1dc"
+        ]
+      },
+      "assist-cyan": {
+        "role": "tertiary",
+        "displayName": "Assist Cyan",
+        "canonical": "#4fc1d6"
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Rail Black",
+        "canonical": "#0b0c0f"
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Console Ground",
+        "canonical": "#0e0f13",
+        "tonalRamp": [
+          "#0b0c0f",
+          "#0e0f13",
+          "#15171c",
+          "#1c1f26",
+          "#252932",
+          "#30343d",
+          "#6c727d",
+          "#e8eaee"
+        ]
+      },
+      "surface-1": {
+        "role": "neutral",
+        "displayName": "Surface 1",
+        "canonical": "#15171c"
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Surface 2",
+        "canonical": "#1c1f26"
+      },
+      "surface-3": {
+        "role": "neutral",
+        "displayName": "Surface 3",
+        "canonical": "#252932"
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#22252c"
+      },
+      "hairline-strong": {
+        "role": "neutral",
+        "displayName": "Hairline Strong",
+        "canonical": "#30343d"
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#e8eaee"
+      },
+      "text-dim": {
+        "role": "neutral",
+        "displayName": "Text Dim",
+        "canonical": "#9aa0ab"
+      },
+      "text-faint": {
+        "role": "neutral",
+        "displayName": "Text Faint",
+        "canonical": "#6c727d"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Match header champion name and champ select pick; follows the user's heading font."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles; follows the user's heading font."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Foldable section headings and modal titles; section headings follow the user's heading font."
+      },
+      "stat": {
+        "displayName": "Stat",
+        "purpose": "Header stat strip (20px), KPI (22px) and lane-vs-par values; always Inter, tabular."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base text, 14px/1.45 with cv11 and ss01."
+      },
+      "body-sm": {
+        "displayName": "Body Small",
+        "purpose": "Match meta, time readouts, notes."
+      },
+      "card-title": {
+        "displayName": "Card Title",
+        "purpose": "Card headings; not affected by the heading font setting."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Buttons, segmented options, chips."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Sentence-case captions, table headers, counts in Text Dim or Text Faint."
+      }
+    },
+    "headingFontVariation": {
+      "default": "Inter",
+      "setting": "Settings > Appearance > Heading font (data-font on :root)",
+      "appliesTo": [
+        "wordmark",
+        "match header champion name",
+        "page titles",
+        "section headings",
+        "champ select pick name"
+      ],
+      "options": [
+        {
+          "id": "barlow",
+          "family": "Barlow Semi Condensed",
+          "weight": 700,
+          "tracking": "0",
+          "sizeScale": 1.125
+        },
+        {
+          "id": "oswald",
+          "family": "Oswald",
+          "weight": 600,
+          "tracking": ".01em",
+          "sizeScale": 1.094
+        },
+        {
+          "id": "saira",
+          "family": "Saira Semi Condensed",
+          "weight": 700,
+          "tracking": "0",
+          "sizeScale": 1.062
+        },
+        {
+          "id": "rajdhani",
+          "family": "Rajdhani",
+          "weight": 700,
+          "tracking": "0",
+          "sizeScale": 1.188
+        },
+        {
+          "id": "chakra",
+          "family": "Chakra Petch",
+          "weight": 700,
+          "tracking": "-.01em",
+          "sizeScale": 1.0
+        },
+        {
+          "id": "archivo",
+          "family": "Archivo Narrow",
+          "weight": 700,
+          "tracking": "-.01em",
+          "sizeScale": 1.094
+        },
+        {
+          "id": "manrope",
+          "family": "Manrope",
+          "weight": 800,
+          "tracking": "-.03em",
+          "sizeScale": 0.969
+        },
+        {
+          "id": "exo",
+          "family": "Exo 2",
+          "weight": 700,
+          "tracking": "-.01em",
+          "sizeScale": 1.031
+        },
+        {
+          "id": "titillium",
+          "family": "Titillium Web",
+          "weight": 700,
+          "tracking": "-.005em",
+          "sizeScale": 1.062
+        },
+        {
+          "id": "kanit",
+          "family": "Kanit",
+          "weight": 600,
+          "tracking": "-.01em",
+          "sizeScale": 1.0
+        },
+        {
+          "id": "bricolage",
+          "family": "Bricolage Grotesque",
+          "weight": 700,
+          "tracking": "-.025em",
+          "sizeScale": 1.031
+        },
+        {
+          "id": "schibsted",
+          "family": "Schibsted Grotesk",
+          "weight": 700,
+          "tracking": "-.025em",
+          "sizeScale": 1.0
+        },
+        {
+          "id": "redhat",
+          "family": "Red Hat Display",
+          "weight": 700,
+          "tracking": "-.02em",
+          "sizeScale": 1.0
+        },
+        {
+          "id": "plex",
+          "family": "IBM Plex Sans Condensed",
+          "weight": 700,
+          "tracking": "-.01em",
+          "sizeScale": 1.031
+        },
+        {
+          "id": "fraunces",
+          "family": "Fraunces",
+          "weight": 600,
+          "tracking": "-.01em",
+          "sizeScale": 1.0
+        }
+      ]
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 12px 32px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3)",
+        "purpose": "Menus, modals, toasts and the clip pill over the player only."
+      },
+      {
+        "name": "cutout-ring",
+        "value": "0 0 0 2px #0e0f13",
+        "purpose": "Timeline markers and selection handles over the track."
+      },
+      {
+        "name": "thumb-hairline",
+        "value": "inset 0 0 0 1px rgba(255, 255, 255, .05)",
+        "purpose": "Clip thumbnail edge; rises to .18 on hover."
+      },
+      {
+        "name": "selected-ring",
+        "value": "0 0 0 2px #6170f5",
+        "purpose": "Selected clip card."
+      }
+    ],
+    "motion": [
+      {
+        "name": "state",
+        "value": "120ms ease",
+        "purpose": "Background, border, color and opacity changes on controls and hover-revealed actions."
+      },
+      {
+        "name": "marker-lift",
+        "value": "transform 100ms, translateY(-2px)",
+        "purpose": "Timeline event marker hover."
+      },
+      {
+        "name": "disclosure",
+        "value": "transform 150ms, rotate(90deg)",
+        "purpose": "Chevrons on folds, Recent groups and Settings disclosures."
+      },
+      {
+        "name": "progress",
+        "value": "width 200ms",
+        "purpose": "Import and sync progress fill."
+      },
+      {
+        "name": "recording-pulse",
+        "value": "opacity 1 to .35, 1.4s infinite",
+        "purpose": "Recording status dot only."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce removes all transitions and animations",
+        "purpose": "Accessibility."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "stack-cards",
+        "value": "1250px"
+      },
+      {
+        "name": "wrap-header",
+        "value": "1050px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Default Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Everyday action on Surface 2; steps to Surface 3 on hover.",
+      "html": "<button class=\"ds-btn\">Open folder</button>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-btn{font:550 13px/20px Inter,'Segoe UI',system-ui,sans-serif;color:var(--text);background:var(--s2);border:1px solid var(--line2);border-radius:var(--r);padding:6px 12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}.ds-btn:hover{background:var(--s3)}.ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.ds-btn svg{width:15px;height:15px;fill:currentColor}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one Rift Blue action per region (Play, Make a clip, Save).",
+      "html": "<button class=\"ds-btn ds-btn-primary\"><svg viewBox=\"0 0 16 16\"><path d=\"M4 2.5v11l9-5.5z\"/></svg>Play</button>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-btn{font:550 13px/20px Inter,'Segoe UI',system-ui,sans-serif;color:var(--text);background:var(--s2);border:1px solid var(--line2);border-radius:var(--r);padding:6px 12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}.ds-btn:hover{background:var(--s3)}.ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.ds-btn svg{width:15px;height:15px;fill:currentColor}.ds-btn-primary{background:var(--accent);border-color:transparent;color:#fff;font-weight:600}.ds-btn-primary:hover{background:var(--accent-hi)}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Low-priority and icon actions; dim until hovered.",
+      "html": "<button class=\"ds-btn ds-btn-ghost\">More</button>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-btn{font:550 13px/20px Inter,'Segoe UI',system-ui,sans-serif;color:var(--text);background:var(--s2);border:1px solid var(--line2);border-radius:var(--r);padding:6px 12px;display:inline-flex;align-items:center;gap:7px;cursor:pointer;transition:background-color .12s,border-color .12s,color .12s}.ds-btn:hover{background:var(--s3)}.ds-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.ds-btn svg{width:15px;height:15px;fill:currentColor}.ds-btn-ghost{background:transparent;border-color:transparent;color:var(--dim);padding:6px 8px}.ds-btn-ghost:hover{background:var(--s2);color:var(--text)}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Recessed field on the Console Ground with a Rift Blue focus outline.",
+      "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"Clip title\">",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-input{font:400 14px/20px Inter,'Segoe UI',system-ui,sans-serif;color:var(--text);background:var(--bg);border:1px solid var(--line2);border-radius:var(--r);padding:6px 10px;width:240px}.ds-input::placeholder{color:var(--faint)}.ds-input:hover{border-color:#3b404b}.ds-input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}"
+    },
+    {
+      "name": "Segmented Control",
+      "kind": "custom",
+      "refersTo": "segmented",
+      "description": "Surface 1 track with a Surface 3 active option; clip filter and Recent group-by.",
+      "html": "<div class=\"ds-seg\"><button class=\"on\">All</button><button>Automatic</button><button>Saved by me</button></div>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-seg{display:inline-flex;gap:2px;padding:3px;background:var(--s1);border:1px solid var(--line);border-radius:var(--r)}.ds-seg button{font:550 12.5px/20px Inter,system-ui,sans-serif;color:var(--dim);background:transparent;border:0;border-radius:var(--r-sm);padding:3px 10px;cursor:pointer;transition:background-color .12s,color .12s}.ds-seg button:hover{background:var(--s2);color:var(--text)}.ds-seg button.on{background:var(--s3);color:var(--text)}.ds-seg button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}"
+    },
+    {
+      "name": "Filter Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Pill toggle with a tabular count; timeline event filters.",
+      "html": "<div class=\"ds-chips\"><button class=\"ds-chip on\">Kills<span>7</span></button><button class=\"ds-chip\">Deaths<span>3</span></button></div>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-chips{display:flex;gap:4px}.ds-chip{font:550 12px/18px Inter,system-ui,sans-serif;color:var(--faint);background:transparent;border:1px solid var(--line2);border-radius:999px;padding:2px 10px;cursor:pointer}.ds-chip span{margin-left:6px;font-variant-numeric:tabular-nums}.ds-chip:hover{background:var(--s1);color:var(--dim)}.ds-chip.on{background:var(--s2);color:var(--text)}.ds-chip.on span{color:var(--dim)}.ds-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}"
+    },
+    {
+      "name": "Rail Navigation",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Left rail items with counts; active is Surface 2 with a Rift Blue Text icon, no stripe.",
+      "html": "<nav class=\"ds-nav\"><button class=\"on\"><svg viewBox=\"0 0 16 16\"><rect x=\"2\" y=\"3\" width=\"12\" height=\"10\" rx=\"1.5\"/></svg>Matches<span>1,284</span></button><button><svg viewBox=\"0 0 16 16\"><path d=\"M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z\"/></svg>Clips<span>9,410</span></button></nav>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-nav{display:flex;flex-direction:column;gap:1px;width:216px;padding:8px;background:var(--nav)}.ds-nav button{display:flex;align-items:center;gap:7px;font:500 13.5px/20px Inter,system-ui,sans-serif;color:var(--dim);background:transparent;border:1px solid transparent;border-radius:var(--r);padding:6px 10px;cursor:pointer;transition:background-color .12s,color .12s}.ds-nav svg{width:16px;height:16px;fill:currentColor}.ds-nav span{margin-left:auto;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}.ds-nav button:hover{background:var(--s1);color:var(--text)}.ds-nav button.on{background:var(--s2);color:var(--text)}.ds-nav button.on svg{color:var(--accent-text)}.ds-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}"
+    },
+    {
+      "name": "Stat Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Surface 1 panel with hairline-divided tabular KPI columns and result-colored deltas.",
+      "html": "<div class=\"ds-card\"><h3>Performance</h3><div class=\"ds-kpis\"><div><small>K/D/A</small><b>9 / 2 / 7</b><i class=\"up\">+2.1 vs avg</i></div><div><small>Gold lead @15</small><b>+1,240</b><i class=\"up\">+380</i></div><div><small>CS/min</small><b>7.4</b><i class=\"down\">-0.6</i></div></div></div>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-card{font:400 14px/1.45 Inter,system-ui,sans-serif;color:var(--text);background:var(--s1);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px 16px;width:420px}.ds-card h3{margin:0 0 12px;font-size:13px;font-weight:600}.ds-kpis{display:grid;grid-template-columns:repeat(3,1fr)}.ds-kpis>div{padding:2px 14px;border-left:1px solid var(--line)}.ds-kpis>div:first-child{border-left:0;padding-left:0}.ds-kpis small{display:block;color:var(--dim);font-size:12px}.ds-kpis b{display:block;font-size:22px;font-weight:650;letter-spacing:-.01em;font-variant-numeric:tabular-nums;margin:2px 0}.ds-kpis i{font-style:normal;font-size:12px;font-variant-numeric:tabular-nums}.up{color:var(--up)}.down{color:var(--down)}"
+    },
+    {
+      "name": "Result Badge",
+      "kind": "chip",
+      "refersTo": "result-win",
+      "description": "20px tag on a 13% wash; green win, red loss, neutral for queue.",
+      "html": "<div class=\"ds-badges\"><span class=\"ds-result up\">Victory</span><span class=\"ds-result down\">Defeat</span><span class=\"ds-result\">Ranked Solo</span></div>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-badges{display:flex;gap:8px}.ds-result{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:5px;font:650 12px Inter,system-ui,sans-serif;background:var(--s3);color:var(--text)}.ds-result.up{background:var(--up-soft);color:var(--up)}.ds-result.down{background:var(--down-soft);color:var(--down)}"
+    },
+    {
+      "name": "Moment Timeline",
+      "kind": "custom",
+      "refersTo": "timeline",
+      "description": "6px track under the player with Rift Blue progress and meaning-colored event markers with cutout rings.",
+      "html": "<div class=\"ds-tl\"><div class=\"ds-track\"><div class=\"ds-prog\" style=\"width:42%\"></div><div class=\"ds-clipr\" style=\"left:30%;width:8%\"></div></div><span class=\"ds-mk\" style=\"left:18%;background:var(--up)\"></span><span class=\"ds-mk\" style=\"left:34%;background:var(--gold)\"></span><span class=\"ds-mk\" style=\"left:55%;background:var(--down)\"></span><span class=\"ds-mk\" style=\"left:71%;background:var(--assist)\"></span><span class=\"ds-ph\" style=\"left:42%\"></span></div>",
+      "css": ":host{--bg:#0e0f13;--nav:#0b0c0f;--s1:#15171c;--s2:#1c1f26;--s3:#252932;--line:#22252c;--line2:#30343d;--text:#e8eaee;--dim:#9aa0ab;--faint:#6c727d;--accent:#6170f5;--accent-hi:#7481f7;--accent-text:#a3abff;--accent-soft:rgba(97,112,245,.16);--up:#3fcf8e;--down:#f2596b;--gold:#e8b34b;--assist:#4fc1d6;--up-soft:rgba(63,207,142,.13);--down-soft:rgba(242,89,107,.13);--r-sm:6px;--r:8px;--r-lg:10px;--shadow:0 12px 32px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.3);} .ds-tl{position:relative;height:46px;width:520px;background:var(--bg)}.ds-track{position:absolute;left:0;right:0;top:30px;height:6px;border-radius:3px;background:var(--s3)}.ds-prog{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--accent)}.ds-clipr{position:absolute;top:-4px;bottom:-4px;border-radius:3px;background:rgba(232,179,75,.26);box-shadow:inset 0 0 0 1px var(--gold)}.ds-mk{position:absolute;top:2px;width:20px;height:20px;margin-left:-10px;border-radius:5px;box-shadow:0 0 0 2px var(--bg);cursor:pointer;transition:transform .1s}.ds-mk:hover{transform:translateY(-2px)}.ds-ph{position:absolute;top:25px;width:2px;height:16px;margin-left:-1px;border-radius:1px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.5)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Console",
+    "overview": "Riftclip's library window is the category standard for a dark desktop gaming clip library, played straight and finished carefully. It sits where Medal.tv's clip browsing, Linear's density and precision, the familiar Steam and Discord desktop shell, and Mobalytics-style match data overlap. The chrome is a neutral, cool, near-black console that steps back so the footage and the game facts can lead. Nothing in it is ornamental: surfaces are separated by small tonal steps and 1px hairlines, and color shows up only when it carries meaning.\n\nThe window is dense and meant for a 1440p monitor in a dim room. A fixed 240px left rail holds the brand, five navigation items with counts, and the Recent list. The main area shows one match at a time: a header row, a contained 16:9 player, the moment timeline directly under it, and then cards of stats, graphs, players and highlights. Type is a single workhorse sans (Inter) with tabular numerals wherever numbers line up. Controls have 8px corners and panels have 10px corners.\n\nExplicitly refused: glow, glassmorphism, monospaced numerals, full-bleed poster heroes with controls floating over footage, cards nested inside cards, colored accent stripes on the edges of panels, and uppercase letter-spaced labels.",
+    "keyCharacteristics": [
+      "Neutral cool-dark ground with three surface steps above it, separated by 1px hairlines.",
+      "One blue accent for action, selection and progress. It is never used as decoration.",
+      "Green and red mean win/loss and gain/loss. Gold means gold, objectives and favorites.",
+      "Inter throughout, with tabular numerals for every aligned figure.",
+      "Flat at rest. Shadows appear only on layers that float (menus, modals, toasts).",
+      "Footage is always contained in a framed 16:9 player, never bled behind the chrome."
+    ],
+    "rules": [
+      {
+        "name": "The One Voice Rule",
+        "body": "Rift Blue means \"act here\" or \"this is selected\". If an element is neither actionable nor selected, it does not get the accent, not even as a tint.",
+        "section": "colors"
+      },
+      {
+        "name": "The Meaning-Bound Color Rule",
+        "body": "Green and red appear only where a result or a signed delta is being reported, and gold appears only for gold, objectives and favorites. A new surface that wants color for emphasis uses weight or the text ladder instead.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Any number that sits in a column, a strip, a count or a clock uses tabular numerals (`tnum`), set in Inter, never in a monospaced face.",
+        "section": "typography"
+      },
+      {
+        "name": "The Heading-Tier-Only Rule",
+        "body": "The user's heading font replaces the heading tier and nothing else. Never let it reach stats, tables, controls or body copy, and give every new alternate a weight, tracking and size calibration against Inter.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-At-Rest Rule",
+        "body": "Anything that sits in the page flow is flat. Only an element that hovers above the page (a menu, dialog, toast or overlay pill) casts the Float shadow. Nothing glows.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do separate regions with the surface ladder (rail #0b0c0f, ground #0e0f13, then surfaces 1 to 3) and 1px Hairlines before reaching for anything else.",
+      "Do keep Rift Blue (#6170f5) for primary actions, selection, focus and progress. Use Rift Blue Wash to mark \"you\" and \"selected\".",
+      "Do report results and signed deltas in Win Green (#3fcf8e) and Loss Red (#f2596b) on their 13% washes.",
+      "Do set every aligned number in Inter with tabular numerals.",
+      "Do use 8px corners on controls and 10px corners on panels. Use 6px for items inside them and 5px for small status tags.",
+      "Do keep footage inside the contained 16:9 player, with the timeline directly under it and actions in the header row, not on the video.",
+      "Do calibrate any new heading font option with its own weight, tracking and size multiplier against Inter, and keep it to the heading tier."
+    ],
+    "donts": [
+      "Don't add glow, colored shadows, neon, or `backdrop-filter` glass. Floating layers use the single neutral Float shadow, and in-flow surfaces use none.",
+      "Don't use a monospaced face for numbers.",
+      "Don't put a colored stripe on the edge of a card, row or nav item. Neutral vertical Hairlines between stat columns are fine.",
+      "Don't set labels in uppercase with letter-spacing. Captions are sentence case at 12px in Text Dim.",
+      "Don't nest cards inside cards.",
+      "Don't float buttons over footage in a full-bleed poster hero.",
+      "Don't use green, red or gold for emphasis, warnings or decoration unrelated to results, gains, gold, objectives or favorites."
+    ]
+  }
+}
