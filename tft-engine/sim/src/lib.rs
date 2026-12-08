@@ -511,3 +511,4 @@ pub mod stage1;
 pub mod search;
 pub mod data;
 pub mod fit;
+pub mod tune;

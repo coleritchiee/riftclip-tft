@@ -237,6 +237,7 @@ Running the forecast with placeholder curves (`sim/src/rollout.rs`, calibrated s
 - **An opening's edge has to fade:** it halves each stage (`carry`). Otherwise a weak stage 2 board was doomed for the whole game.
 - **The deciding unknown is how much strength banked gold buys at 3-2** (`per_gold`, stages 3 and 4), against the HP the sack costs. With the placeholders, the sack is competitive for weak openings but not yet best. The VOD data has to measure that conversion and the real carousel value before the engine can say when sacking is correct.
 - **Flexible equals the win streak at 10 gold;** the plans only split at higher gold. Plan definitions need refining once there's data.
+- **Tuning the stage 1 buying rule** (`sim/src/tune.rs`, `examples/tune.rs`; 45 settings × 300 openings on real Set 19 data in about 0.3 s) prefers *not* selling down for interest before 2-1 ("keep 0 gold") and a lower line weight. That's about 0.2 places better than the hand-set default under the placeholder curves: board strength at 2-1 beats one interest gold there. The defaults are left as they are until the curves are fitted on VODs; then re-run `tune`.
 
 **Sanity checks** (part of the test suite; the model fails them → don't use it):
 - A permanent-sack policy must score worse than every normal plan in at least 95% of sampled starting states.
