@@ -239,6 +239,23 @@ Running the forecast with placeholder curves (`sim/src/rollout.rs`, calibrated s
 - **Flexible equals the win streak at 10 gold;** the plans only split at higher gold. Plan definitions need refining once there's data.
 - **Tuning the stage 1 buying rule** (`sim/src/tune.rs`, `examples/tune.rs`; 45 settings × 300 openings on real Set 19 data in about 0.3 s) prefers *not* selling down for interest before 2-1 ("keep 0 gold") and a lower line weight. That's about 0.2 places better than the hand-set default under the placeholder curves: board strength at 2-1 beats one interest gold there. The defaults are left as they are until the curves are fitted on VODs; then re-run `tune`.
 
+### 4.3 What to measure first (sensitivity)
+
+`examples/sensitivity.rs` plays 40 openings on real Set 19 data. It then moves each uncertain number down and up by half and counts how often the recommended 2-1 plan changes. Placeholder curves, so the order matters more than the exact shares:
+
+| Number | Plans changed | How the VOD data measures it |
+|---|---|---|
+| Strength gold buys after 3-2 (`per_gold`) | 32% | gold read at 3-2 and later; boards (units from the trait panel) in stage 3; round results in stage 3 |
+| Value of held components later (`item_later`) | 29% | games that held against games that slammed at 2-1 (needs items read: a reader addition), compared by stage 3 results |
+| Opening edge carried into later stages (`carry`) | 28% | stage 2 board strength against stage 3 round results |
+| Win-chance steepness | 21% | the stage 2 win curve (`fit`) |
+| Player damage ❌ / streak gold ❌ | 14% / 12% | Riot's 19.1 notes, or HP and gold changes in VODs |
+| Win-streaker's kept gold | 12% | gold at 2-1 to 2-6 in win-streak games |
+| Carousel value | 4% | low priority |
+| Sacked board's share | 0% | moot while the lose streak is never best (the baseline picked it in 0 of 40) |
+
+The engine against the buying rule (`examples/bench.rs`, 120 openings on real data): its stage 1 decisions place 0.37 better than the default rule and 0.15 better than the tuned one, under its own model. That's a consistency check, not evidence about real games.
+
 **Sanity checks** (part of the test suite; the model fails them → don't use it):
 - A permanent-sack policy must score worse than every normal plan in at least 95% of sampled starting states.
 - Lose-streak value must drop sharply as HP at 2-1 falls (for example after a bad stage 1 or an augment that costs HP).
