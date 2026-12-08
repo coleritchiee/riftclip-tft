@@ -4,7 +4,7 @@
 //! dataset.json: the `tft` crate's dataset (Riftclip's `tftflow` folder, or
 //! `cargo run -p tft --example tft_lines`).
 use tft_sim::rollout::{Model, Plan};
-use tft_sim::search::{decide, Kit};
+use tft_sim::search::Kit;
 use tft_sim::stage1::{board_strength, play_stage1, Policy, Stage1Rules};
 use tft_sim::{data, Rng, Rules};
 
@@ -48,11 +48,18 @@ fn main() {
     println!("Board strength at 2-1: {:.2} (typical 1.00)\n", board_strength(&p, &d.eval));
 
     let kit = Kit { hp: 100, components: components.len() as u32, slam_strength: 0.3 };
-    let choices = decide(&rules, &model, &pool, &p, kit, &d.eval, 600, seed);
-    println!("{:<12} {:>4} {:>6} {:<26} {:>6} {:>9} {:>7}", "Plan", "XP", "Slams", "Sold", "Gold", "Placement", "Behind");
+    let slams = data::slam_options(&set, &d, &components, &p);
+    let item_name = |api: &str| set.items.get(api).map_or(api.to_string(), |i| i.name.clone());
+    let choices = tft_sim::search::decide_with(&rules, &model, &pool, &p, kit, &slams, &d.eval, 600, seed);
+    for sl in &slams {
+        println!("  can make {} on {}{}", item_name(&sl.item), name(sl.holder), if sl.keeps_value { " (your lines want it)" } else { "" });
+    }
+    println!();
+    println!("{:<12} {:>4} {:<30} {:<26} {:>6} {:>9} {:>7}", "Plan", "XP", "Slam", "Sold", "Gold", "Placement", "Behind");
     for c in choices.iter().take(10) {
         let plan = match c.plan { Plan::WinStreak => "Win streak", Plan::LoseStreak => "Lose streak", Plan::Flexible => "Flexible", Plan::PermaSack => "Perma sack" };
         let sold = if c.sold.is_empty() { "-".to_string() } else { c.sold.iter().map(|&u| name(u)).collect::<Vec<_>>().join(", ") + if c.sack { " (sack)" } else { "" } };
-        println!("{:<12} {:>4} {:>6} {:<26} {:>6} {:>9.2} {:>+7.2}", plan, if c.buy_xp { "yes" } else { "-" }, c.slams, sold, c.gold, c.placement, c.behind);
+        let slam = if c.items.is_empty() { "hold".to_string() } else { c.items.iter().map(|i| item_name(i)).collect::<Vec<_>>().join(" + ") };
+        println!("{:<12} {:>4} {:<30} {:<26} {:>6} {:>9.2} {:>+7.2}", plan, if c.buy_xp { "yes" } else { "-" }, slam, sold, c.gold, c.placement, c.behind);
     }
 }

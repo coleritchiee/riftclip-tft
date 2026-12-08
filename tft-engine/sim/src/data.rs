@@ -75,10 +75,124 @@ pub fn from_dataset(rules: &Rules, data: &Dataset, inv: &Inventory) -> SetData {
     SetData { pool, power, line, typical, eval }
 }
 
+/// What a component leans to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lean {
+    Ad,
+    Ap,
+    Tank,
+    Any,
+    /// Spatula and Frying Pan: emblems.
+    Emblem,
+}
+
+fn lean(component: &str) -> Lean {
+    let c = component.to_ascii_lowercase();
+    if c.contains("bfsword") || c.contains("recurvebow") || c.contains("sparringgloves") {
+        Lean::Ad
+    } else if c.contains("needlesslylargerod") || c.contains("tearofthegoddess") {
+        Lean::Ap
+    } else if c.contains("chainvest") || c.contains("negatroncloak") || c.contains("giantsbelt") {
+        Lean::Tank
+    } else if c.contains("spatula") || c.contains("fryingpan") {
+        Lean::Emblem
+    } else {
+        Lean::Any
+    }
+}
+
+/// Strength a well-placed item adds, as a share of its holder's power.
+pub const ITEM_SHARE: f64 = 0.35;
+
+/// The items the held components can make now, each on its best holder among
+/// the fielded units, with the strength it adds (against a typical 2-1 board)
+/// and whether the lines want it. `components`: held components' API names.
+pub fn slam_options(data: &Dataset, set: &SetData, components: &[String], player: &crate::Player) -> Vec<crate::search::Slam> {
+    // Fielded: the strongest units up to the level.
+    let mut fielded: Vec<&crate::Owned> = player.units.iter().collect();
+    fielded.sort_by(|a, b| (set.power[b.unit] * crate::stage1::STAR_MULT[b.stars as usize]).total_cmp(&(set.power[a.unit] * crate::stage1::STAR_MULT[a.stars as usize])));
+    fielded.truncate(player.level as usize);
+    // Items the lines want: the hold plan's top lines' core and good items.
+    let inv = Inventory { components: components.to_vec(), ..Default::default() };
+    let (_, lines) = tft::plan::hold_units(data, &inv);
+    let wanted: Vec<&String> = data.comps.iter().filter(|c| lines.iter().take(5).any(|id| *id == c.id)).flat_map(|c| c.core_items.iter().chain(c.good_items.iter())).collect();
+    let mut out = Vec::new();
+    for i in 0..components.len() {
+        for j in i + 1..components.len() {
+            let (a, b) = (&components[i], &components[j]);
+            let Some(item) = data.items.values().find(|it| it.recipe.len() == 2 && ((&it.recipe[0] == a && &it.recipe[1] == b) || (&it.recipe[0] == b && &it.recipe[1] == a))) else { continue };
+            let leans = [lean(a), lean(b)];
+            let emblem = leans.contains(&Lean::Emblem);
+            let tanky = leans.iter().filter(|l| **l == Lean::Tank).count();
+            // How well each fielded unit holds it.
+            let fit = |o: &crate::Owned| -> f64 {
+                let u = data.units.get(&set.pool.units[o.unit].name);
+                let profile = u.and_then(|u| u.profile.as_ref());
+                let is_tank = profile.is_some_and(|p| p.kind == tft::units::Kind::Tank);
+                let dtype = profile.map_or("", |p| p.damage_type.as_str());
+                if emblem {
+                    return 0.4;
+                }
+                match (tanky, is_tank) {
+                    (2, true) => 1.0,
+                    (2, false) => 0.4,
+                    (1, true) => 0.8,
+                    (1, false) => 0.6,
+                    (_, true) => 0.4,
+                    (_, false) => {
+                        let ad = leans.iter().filter(|l| **l == Lean::Ad).count();
+                        let ap = leans.iter().filter(|l| **l == Lean::Ap).count();
+                        match dtype {
+                            "AD" if ad >= ap => 1.0,
+                            "AP" if ap >= ad => 1.0,
+                            _ => 0.7,
+                        }
+                    }
+                }
+            };
+            let Some((holder, score)) = fielded.iter().map(|o| (o.unit, set.power[o.unit] * crate::stage1::STAR_MULT[o.stars as usize] * fit(o))).max_by(|x, y| x.1.total_cmp(&y.1)) else { continue };
+            out.push(crate::search::Slam { item: item.api.clone(), parts: [i, j], holder, strength: score * ITEM_SHARE / set.typical, keeps_value: wanted.contains(&&item.api) });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tft::model::{Comp, Opener, Tier, Unit};
+
+    #[test]
+    fn items_go_on_the_right_holder() {
+        use tft::model::{Carry, Item};
+        use tft::units::{Kind, Profile};
+        let unit = |api: &str, kind: Kind, dtype: &str| {
+            let profile = Profile { kind, sustain: None, damage: None, targets: None, damage_type: dtype.into(), why: vec![], edited: false };
+            (api.to_string(), Unit { api: api.into(), name: api.into(), cost: 1, traits: vec![], profile: Some(profile), ..Default::default() })
+        };
+        let item = |api: &str, a: &str, b: &str| (api.to_string(), Item { api: api.into(), name: api.into(), icon: String::new(), recipe: vec![a.into(), b.into()] });
+        let data = Dataset {
+            units: [unit("Gun", Kind::Carry, "AD"), unit("Wall", Kind::Tank, "")].into_iter().collect(),
+            items: [item("IE", "C_BFSword", "C_BFSword"), item("Warmog", "C_GiantsBelt", "C_GiantsBelt")].into_iter().collect(),
+            comps: vec![Comp { id: 1, name: "guns".into(), tier: Tier::S, max_tier: Tier::S, board: vec!["Gun".into()], core_items: vec!["IE".into()], carries: vec![Carry { unit: "Gun".into(), primary: true, builds: vec![] }], ..Default::default() }],
+            ..Default::default()
+        };
+        let r = Rules::set19();
+        let set = from_dataset(&r, &data, &Inventory::default());
+        let mut p = crate::Player::new(&r);
+        p.level = 2;
+        let (gun, wall) = (set.pool.index("Gun").unwrap(), set.pool.index("Wall").unwrap());
+        p.units = vec![crate::Owned { unit: gun, stars: 1 }, crate::Owned { unit: wall, stars: 1 }];
+        let comps: Vec<String> = ["C_BFSword", "C_BFSword", "C_GiantsBelt", "C_GiantsBelt"].iter().map(|s| s.to_string()).collect();
+        let slams = slam_options(&data, &set, &comps, &p);
+        let ie = slams.iter().find(|s| s.item == "IE").unwrap();
+        let wm = slams.iter().find(|s| s.item == "Warmog").unwrap();
+        assert_eq!((ie.holder, wm.holder), (gun, wall));
+        assert!(ie.keeps_value && !wm.keeps_value, "the gun line wants IE, not Warmog's");
+        assert!(ie.strength > 0.0);
+        // Both can be made at once (different components).
+        assert!(crate::search::slam_sets(&slams).iter().any(|s| s.len() == 2));
+    }
 
     #[test]
     fn dataset_becomes_pool_power_and_lines() {

@@ -14,8 +14,20 @@ pub struct Kit {
     /// Components held.
     pub components: u32,
     /// Strength one item slammed now adds (on the best holder available),
-    /// against a typical 2-1 board.
+    /// against a typical 2-1 board, when `slams` is empty.
     pub slam_strength: f64,
+}
+
+/// One item that can be made now: from which two of the held components
+/// (indices into them), on which unit, the strength it adds now, and
+/// whether the lines want it (then it keeps its value later too).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slam {
+    pub item: String,
+    pub parts: [usize; 2],
+    pub holder: usize,
+    pub strength: f64,
+    pub keeps_value: bool,
 }
 
 /// One option at 2-1.
@@ -23,8 +35,9 @@ pub struct Kit {
 pub struct Choice {
     pub plan: Plan,
     pub buy_xp: bool,
-    /// Items slammed now (each uses two components).
+    /// Items slammed now (each uses two components), and which (when known).
     pub slams: u32,
+    pub items: Vec<String>,
     /// Units sold (pool indices): to reach the interest step, or the sack
     /// sell-down.
     pub sold: Vec<usize>,
@@ -42,11 +55,36 @@ pub struct Choice {
 /// `stage1::board_strength`).
 #[allow(clippy::too_many_arguments)]
 pub fn decide(rules: &Rules, model: &Model, pool: &Pool, player: &Player, kit: Kit, ev: &crate::stage1::Eval, futures: u32, seed: u64) -> Vec<Choice> {
+    decide_with(rules, model, pool, player, kit, &[], ev, futures, seed)
+}
+
+/// Sets of items that can be made together (no component used twice), up to
+/// two: nothing, each one, each disjoint pair.
+pub fn slam_sets(slams: &[Slam]) -> Vec<Vec<usize>> {
+    let mut sets = vec![Vec::new()];
+    for i in 0..slams.len() {
+        sets.push(vec![i]);
+        for j in i + 1..slams.len() {
+            let (a, b) = (slams[i].parts, slams[j].parts);
+            if a.iter().all(|x| !b.contains(x)) {
+                sets.push(vec![i, j]);
+            }
+        }
+    }
+    sets
+}
+
+/// As `decide`, with the specific items that can be made (`slams`); when
+/// empty, slams are counted with `kit.slam_strength` each.
+#[allow(clippy::too_many_arguments)]
+pub fn decide_with(rules: &Rules, model: &Model, pool: &Pool, player: &Player, kit: Kit, slams: &[Slam], ev: &crate::stage1::Eval, futures: u32, seed: u64) -> Vec<Choice> {
     let power = &ev.power;
     let mut out = Vec::new();
     for plan in [Plan::WinStreak, Plan::LoseStreak, Plan::Flexible] {
         for buy_xp in [false, true] {
-            for slams in 0..=kit.components / 2 {
+            let sets: Vec<Vec<usize>> = if slams.is_empty() { (0..=kit.components / 2).map(|n| vec![usize::MAX; n as usize]).collect() } else { slam_sets(slams) };
+            for set in &sets {
+                let n_slams = set.len() as u32;
                 // 0: sell nothing; 1: sell the weakest singles up to the next
                 // interest step; 2 (lose streak only): the sack sell-down,
                 // every single that isn't half of a pair, so the gold banks now
@@ -86,9 +124,21 @@ pub fn decide(rules: &Rules, model: &Model, pool: &Pool, player: &Player, kit: K
                         }
                         _ => {}
                     }
-                    let strength = crate::stage1::board_strength(&p, ev) + slams as f64 * kit.slam_strength;
-                    let start = Start { gold: p.gold, hp: kit.hp, level: p.level, strength, components: kit.components - slams * 2 };
-                    out.push(Choice { plan, buy_xp, slams, sold, sack: sell_mode == 2, gold: p.gold, level: p.level, strength, placement: evaluate(rules, model, start, plan, futures, seed), behind: 0.0 });
+                    // Items: their strength now (on a holder still on the board);
+                    // components spent on items the lines don't want lose their later value.
+                    let (gain, lost) = if slams.is_empty() {
+                        (n_slams as f64 * kit.slam_strength, n_slams * 2)
+                    } else {
+                        let on_board = |u: usize| p.units.iter().any(|o| o.unit == u);
+                        let g: f64 = set.iter().map(|&i| if on_board(slams[i].holder) { slams[i].strength } else { slams[i].strength * 0.5 }).sum();
+                        let l = set.iter().filter(|&&i| !slams[i].keeps_value).count() as u32 * 2;
+                        (g, l)
+                    };
+                    let strength = crate::stage1::board_strength(&p, ev) + gain;
+                    let start = Start { gold: p.gold, hp: kit.hp, level: p.level, strength, components: kit.components.saturating_sub(lost) };
+                    let items: Vec<String> = if slams.is_empty() { Vec::new() } else { set.iter().map(|&i| slams[i].item.clone()).collect() };
+                    let slams = n_slams;
+                    out.push(Choice { plan, buy_xp, slams, items, sold, sack: sell_mode == 2, gold: p.gold, level: p.level, strength, placement: evaluate(rules, model, start, plan, futures, seed), behind: 0.0 });
                 }
             }
         }
