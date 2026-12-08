@@ -38,10 +38,11 @@ pub struct Choice {
     pub behind: f64,
 }
 
-/// Score every option at 2-1. `power` and `typical` are as for
-/// `stage1::board_strength`.
+/// Score every option at 2-1 (boards scored by `ev`, as
+/// `stage1::board_strength`).
 #[allow(clippy::too_many_arguments)]
-pub fn decide(rules: &Rules, model: &Model, pool: &Pool, player: &Player, kit: Kit, power: &[f64], typical: f64, futures: u32, seed: u64) -> Vec<Choice> {
+pub fn decide(rules: &Rules, model: &Model, pool: &Pool, player: &Player, kit: Kit, ev: &crate::stage1::Eval, futures: u32, seed: u64) -> Vec<Choice> {
+    let power = &ev.power;
     let mut out = Vec::new();
     for plan in [Plan::WinStreak, Plan::LoseStreak, Plan::Flexible] {
         for buy_xp in [false, true] {
@@ -85,7 +86,7 @@ pub fn decide(rules: &Rules, model: &Model, pool: &Pool, player: &Player, kit: K
                         }
                         _ => {}
                     }
-                    let strength = crate::stage1::board_strength(&p, power, typical) + slams as f64 * kit.slam_strength;
+                    let strength = crate::stage1::board_strength(&p, ev) + slams as f64 * kit.slam_strength;
                     let start = Start { gold: p.gold, hp: kit.hp, level: p.level, strength, components: kit.components - slams * 2 };
                     out.push(Choice { plan, buy_xp, slams, sold, sack: sell_mode == 2, gold: p.gold, level: p.level, strength, placement: evaluate(rules, model, start, plan, futures, seed), behind: 0.0 });
                 }
@@ -99,6 +100,71 @@ pub fn decide(rules: &Rules, model: &Model, pool: &Pool, player: &Player, kit: K
     }
     out
 }
+
+// ---------------------------------------------------------------- stage 1 shops
+
+/// One way to play a stage 1 shop.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShopChoice {
+    /// Units bought (pool indices).
+    pub buy: Vec<usize>,
+    /// Expected placement, and how much worse than the best.
+    pub placement: f64,
+    pub behind: f64,
+}
+
+/// What a stage 1 shop decision needs besides the state.
+pub struct Stage1Ctx<'a> {
+    pub rules: &'a Rules,
+    pub s1: &'a crate::stage1::Stage1Rules,
+    pub model: &'a Model,
+    pub ev: &'a crate::stage1::Eval,
+    pub line: &'a [f64],
+    pub policy: &'a crate::stage1::Policy,
+    /// Components held (they become items later in every plan).
+    pub components: u32,
+}
+
+/// Every set of buys from a stage 1 shop (`round`: 0 for 1-2's shop, 1 for
+/// 1-3, 2 for 1-4), each scored by playing the rest of stage 1 with the
+/// policy and then the best stage 2 plan, over the same `futures`.
+pub fn decide_shop(ctx: &Stage1Ctx, pool: &Pool, player: &Player, shop: &[Option<usize>], round: u32, futures: u32, seed: u64) -> Vec<ShopChoice> {
+    let slots: Vec<usize> = shop.iter().flatten().copied().collect();
+    let mut seen: Vec<Vec<usize>> = Vec::new();
+    let mut out = Vec::new();
+    for mask in 0u32..(1 << slots.len()) {
+        let mut buy: Vec<usize> = (0..slots.len()).filter(|i| mask & (1 << i) != 0).map(|i| slots[i]).collect();
+        buy.sort_unstable();
+        if seen.contains(&buy) {
+            continue;
+        }
+        seen.push(buy.clone());
+        let mut p = player.clone();
+        let mut pl = pool.clone();
+        if buy.iter().any(|&u| p.buy(ctx.rules, &mut pl, u).is_err()) {
+            continue;
+        }
+        let mut total = 0.0;
+        for f in 0..futures {
+            let mut rng = Rng::new(seed.wrapping_add(f as u64 * 104_729));
+            let (mut q, mut qpool) = (p.clone(), pl.clone());
+            q.gold += crate::stage1::round_gold(ctx.s1, round, &mut rng);
+            crate::stage1::finish_stage1(ctx.rules, ctx.s1, &mut qpool, &mut q, round + 1, &ctx.ev.power, ctx.line, ctx.policy, &mut rng);
+            let start = Start { gold: q.gold, hp: ctx.rules.start_hp, level: q.level, strength: crate::stage1::board_strength(&q, ctx.ev), components: ctx.components };
+            let fseed = seed.wrapping_add(f as u64 * 7_919 + 1);
+            total += [Plan::WinStreak, Plan::LoseStreak, Plan::Flexible].iter().map(|&pl| evaluate(ctx.rules, ctx.model, start, pl, 6, fseed)).fold(f64::MAX, f64::min);
+        }
+        out.push(ShopChoice { buy, placement: total / futures as f64, behind: 0.0 });
+    }
+    out.sort_by(|a, b| a.placement.total_cmp(&b.placement));
+    let best = out.first().map_or(0.0, |c| c.placement);
+    for c in &mut out {
+        c.behind = c.placement - best;
+    }
+    out
+}
+
+use crate::Rng;
 
 #[cfg(test)]
 mod tests {
@@ -114,6 +180,27 @@ mod tests {
     }
 
     #[test]
+    fn stage1_shop_prefers_pairs_and_strength() {
+        let (r, pool, mut power) = setup();
+        power[3] = 2.0; // a strong unit
+        let m = Model::default().calibrated(&r);
+        let ev = crate::stage1::Eval::plain(power.clone(), 3.0);
+        let line = vec![0.0; power.len()];
+        let ctx = Stage1Ctx { rules: &r, s1: &crate::stage1::Stage1Rules::default(), model: &m, ev: &ev, line: &line, policy: &crate::stage1::Policy::default(), components: 2 };
+        let mut p = Player::new(&r);
+        p.level = 2;
+        p.gold = 3;
+        p.units = vec![Owned { unit: 0, stars: 1 }, Owned { unit: 0, stars: 1 }];
+        // The shop has the third copy (a 2-star), the strong unit and a filler.
+        let shop = vec![Some(0), Some(3), Some(5), None, None];
+        let c = decide_shop(&ctx, &pool, &p, &shop, 0, 40, 4);
+        assert!(c.len() >= 4 && c.windows(2).all(|w| w[0].placement <= w[1].placement));
+        assert!(c[0].buy.contains(&0), "completing the 2-star should be in the best buy: {:?}", c[0]);
+        // Buying nothing is worse than the best.
+        assert!(c.iter().find(|x| x.buy.is_empty()).unwrap().behind > 0.0);
+    }
+
+    #[test]
     fn options_are_ranked_and_consistent() {
         let (r, pool, power) = setup();
         let m = Model::default().calibrated(&r);
@@ -123,7 +210,7 @@ mod tests {
         p.gold = 9;
         p.units = vec![Owned { unit: 0, stars: 2 }, Owned { unit: 1, stars: 1 }, Owned { unit: 2, stars: 1 }];
         let kit = Kit { hp: 100, components: 2, slam_strength: 0.3 };
-        let c = decide(&r, &m, &pool, &p, kit, &power, 3.0, 200, 1);
+        let c = decide(&r, &m, &pool, &p, kit, &crate::stage1::Eval::plain(power.clone(), 3.0), 200, 1);
         assert!(!c.is_empty());
         assert_eq!(c[0].behind, 0.0);
         assert!(c.windows(2).all(|w| w[0].placement <= w[1].placement));
@@ -146,11 +233,11 @@ mod tests {
         strong.gold = 10;
         strong.units = vec![Owned { unit: 0, stars: 2 }, Owned { unit: 1, stars: 2 }, Owned { unit: 2, stars: 1 }];
         let kit = Kit { hp: 100, components: 2, slam_strength: 0.35 };
-        let best = &decide(&r, &m, &pool, &strong, kit, &power, 3.0, 400, 2)[0];
+        let best = &decide(&r, &m, &pool, &strong, kit, &crate::stage1::Eval::plain(power.clone(), 3.0), 400, 2)[0];
         assert_eq!(best.plan, Plan::WinStreak, "{best:?}");
         // Slam or hold is a trade-off: with a big enough slam it slams.
         let big = Kit { slam_strength: 0.9, ..kit };
-        let best_big = &decide(&r, &m, &pool, &strong, big, &power, 3.0, 400, 2)[0];
+        let best_big = &decide(&r, &m, &pool, &strong, big, &crate::stage1::Eval::plain(power.clone(), 3.0), 400, 2)[0];
         assert_eq!(best_big.slams, 1, "{best_big:?}");
         // Whether sacking a weak opening pays depends on how much strength
         // banked gold buys later (to be fitted on VOD data). When later gold
@@ -161,12 +248,12 @@ mod tests {
         // (With placeholder curves the sack is competitive for a weak
         // opening, not yet best: see PLAN §4.2.)
         let gap = |p: &Player, m: &Model| {
-            let c = decide(&r, m, &pool, p, kit, &power, 3.0, 400, 2);
+            let c = decide(&r, m, &pool, p, kit, &crate::stage1::Eval::plain(power.clone(), 3.0), 400, 2);
             c.iter().find(|x| x.plan == Plan::LoseStreak).unwrap().behind
         };
         assert!(gap(&weak, &rich) < 0.5, "{}", gap(&weak, &rich));
         assert!(gap(&strong, &rich) > gap(&weak, &rich) + 0.5);
-        let best = &decide(&r, &rich, &pool, &strong, kit, &power, 3.0, 400, 2)[0];
+        let best = &decide(&r, &rich, &pool, &strong, kit, &crate::stage1::Eval::plain(power.clone(), 3.0), 400, 2)[0];
         assert_eq!(best.plan, Plan::WinStreak, "{best:?}");
     }
 }

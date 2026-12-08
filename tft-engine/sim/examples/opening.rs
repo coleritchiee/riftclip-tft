@@ -21,14 +21,34 @@ fn main() {
 
     // The carousel: the unlocked 1-cost the lines want most.
     let carousel = (0..d.pool.units.len()).filter(|&i| d.pool.units[i].cost == 1 && d.pool.units[i].unlocked).max_by(|&a, &b| d.line[a].total_cmp(&d.line[b])).unwrap();
+    // The 1-2 shop as a decision.
+    {
+        use tft_sim::search::{decide_shop, Stage1Ctx};
+        let mut pool = d.pool.clone();
+        let mut p = tft_sim::Player::new(&rules);
+        pool.take(carousel);
+        p.units.push(tft_sim::Owned { unit: carousel, stars: 1 });
+        p.gold = Stage1Rules::default().start_gold;
+        p.add_xp(&rules, rules.xp_per_round);
+        let shop = pool.shop(&rules, p.level, &mut Rng::new(seed ^ 0xA5));
+        let ctx = Stage1Ctx { rules: &rules, s1: &Stage1Rules::default(), model: &model, ev: &d.eval, line: &d.line, policy: &Policy::default(), components: components.len() as u32 };
+        let t = std::time::Instant::now();
+        let c = decide_shop(&ctx, &pool, &p, &shop, 0, 60, seed);
+        println!("1-2 shop ({} gold): {}", p.gold, shop.iter().flatten().map(|&u| name(u)).collect::<Vec<_>>().join(", "));
+        for x in c.iter().take(5) {
+            let b = if x.buy.is_empty() { "buy nothing".to_string() } else { format!("buy {}", x.buy.iter().map(|&u| name(u)).collect::<Vec<_>>().join(" + ")) };
+            println!("  {:<40} {:.2} ({:+.2})", b, x.placement, x.behind);
+        }
+        println!("  ({} options in {} ms)\n", c.len(), t.elapsed().as_millis());
+    }
     let mut pool = d.pool.clone();
     let p = play_stage1(&rules, &Stage1Rules::default(), &mut pool, carousel, &d.power, &d.line, &Policy::default(), &mut Rng::new(seed));
     println!("Stage 1 (seed {seed}, carousel {}): level {} · {} gold · units: {}", name(carousel), p.level, p.gold,
         p.units.iter().map(|o| format!("{}{}", name(o.unit), "★".repeat(o.stars as usize))).collect::<Vec<_>>().join(", "));
-    println!("Board strength at 2-1: {:.2} (typical 1.00)\n", board_strength(&p, &d.power, d.typical));
+    println!("Board strength at 2-1: {:.2} (typical 1.00)\n", board_strength(&p, &d.eval));
 
     let kit = Kit { hp: 100, components: components.len() as u32, slam_strength: 0.3 };
-    let choices = decide(&rules, &model, &pool, &p, kit, &d.power, d.typical, 600, seed);
+    let choices = decide(&rules, &model, &pool, &p, kit, &d.eval, 600, seed);
     println!("{:<12} {:>4} {:>6} {:<26} {:>6} {:>9} {:>7}", "Plan", "XP", "Slams", "Sold", "Gold", "Placement", "Behind");
     for c in choices.iter().take(10) {
         let plan = match c.plan { Plan::WinStreak => "Win streak", Plan::LoseStreak => "Lose streak", Plan::Flexible => "Flexible", Plan::PermaSack => "Perma sack" };

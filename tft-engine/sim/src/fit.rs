@@ -106,6 +106,21 @@ pub fn placements_by_streak(games: &[(Option<&str>, u32)]) -> StreakPlacements {
     StreakPlacements { win: avg("win"), loss: avg("loss"), mixed: avg("mixed") }
 }
 
+/// HP after the rounds read (stage, round, won), from the damage rules: each
+/// loss costs the stage's base damage plus the enemy units typically left
+/// alive then (two in stage 2, three later). An estimate until HP is read
+/// from the screen.
+pub fn estimate_hp(rules: &crate::Rules, rounds: &[(u8, u8, bool)]) -> i32 {
+    let mut hp = rules.start_hp;
+    for &(stage, _, won) in rounds {
+        if !won {
+            let left = if stage <= 2 { 2 } else { 3 };
+            hp -= rules.loss_damage(stage, left) as i32;
+        }
+    }
+    hp
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +147,15 @@ mod tests {
         // Too little or one-sided data: no fit.
         assert!(fit_win_curve(&obs[..10]).is_none());
         assert!(fit_win_curve(&[RoundObs { strength: 1.0, won: true }; 50]).is_none());
+    }
+
+    #[test]
+    fn hp_from_round_results() {
+        let r = crate::Rules::set19();
+        // Five stage 2 losses (2 + 2 each), one stage 3 loss (6 + 3).
+        let rounds = vec![(2, 1, false), (2, 2, false), (2, 3, false), (2, 5, false), (2, 6, false), (3, 1, false), (3, 2, true)];
+        assert_eq!(estimate_hp(&r, &rounds), 100 - 5 * 4 - 9);
+        assert_eq!(estimate_hp(&r, &[]), 100);
     }
 
     #[test]

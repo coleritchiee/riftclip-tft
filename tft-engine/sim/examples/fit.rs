@@ -12,7 +12,6 @@ fn main() {
     let store: tft::streamers::Store = serde_json::from_str(&std::fs::read_to_string(&a[1]).expect("streamers.json")).expect("streamers store");
     let rules = Rules::set19();
     let d = data::from_dataset(&rules, &set, &Default::default());
-    let power = |api: &str| d.pool.index(api).map_or(1.0, |i| d.power[i]);
 
     let games: Vec<&tft::streamers::VodGame> = store.vods.iter().flat_map(|r| r.games.iter()).collect();
     let mut obs = Vec::new();
@@ -20,10 +19,11 @@ fn main() {
         if g.opener_units.is_empty() {
             continue;
         }
-        // Stars aren't read from the trait panel: 1★, best units up to 4.
-        let mut p: Vec<f64> = g.opener_units.iter().map(|u| power(u)).collect();
-        p.sort_by(|x, y| y.total_cmp(x));
-        let strength = p.iter().take(4).sum::<f64>() / d.typical;
+        // Stars aren't read from the trait panel: 1★, best units for level 4.
+        let mut p = tft_sim::Player::new(&rules);
+        p.level = 4;
+        p.units = g.opener_units.iter().filter_map(|u| d.pool.index(u)).map(|unit| tft_sim::Owned { unit, stars: 1 }).collect();
+        let strength = tft_sim::stage1::board_strength(&p, &d.eval);
         for &(stage, _, won) in g.rounds.iter().filter(|r| r.0 == 2) {
             let _ = stage;
             obs.push(RoundObs { strength, won });
@@ -48,5 +48,11 @@ fn main() {
     println!("  win streak                {:>5.2} ({:>3})       {:.2}", real.win.1, real.win.0, f(Plan::WinStreak));
     println!("  loss streak               {:>5.2} ({:>3})       {:.2}", real.loss.1, real.loss.0, f(Plan::LoseStreak));
     println!("  mixed                     {:>5.2} ({:>3})       {:.2}", real.mixed.1, real.mixed.0, f(Plan::Flexible));
+    // HP at 3-2 by early streak (estimated from round results and the damage rules).
+    let hp = |k: &str| {
+        let v: Vec<i32> = games.iter().filter(|g| g.streak.as_deref() == Some(k) && !g.rounds.is_empty()).map(|g| tft_sim::fit::estimate_hp(&rules, &g.rounds)).collect();
+        if v.is_empty() { "-".to_string() } else { format!("{:.0}", v.iter().sum::<i32>() as f64 / v.len() as f64) }
+    };
+    println!("\nEstimated HP after stage 3-2: win streak {}, loss streak {}, mixed {}", hp("win"), hp("loss"), hp("mixed"));
     println!("\n(Pros' games: they convert positions better than most, so real placements run better than a typical player's.)");
 }

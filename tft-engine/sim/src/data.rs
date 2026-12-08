@@ -15,8 +15,28 @@ pub struct SetData {
     /// Per pool index.
     pub power: Vec<f64>,
     pub line: Vec<f64>,
-    /// What a typical 2-1 board sums to: a 2★ 1-cost, a 1-cost and a 2-cost.
+    /// What a typical 2-1 board sums to: a 2★ 1-cost, a 1-cost and a 2-cost,
+    /// plus one active trait level.
     pub typical: f64,
+    /// Board scoring: power, the typical board, and traits with weights.
+    pub eval: crate::stage1::Eval,
+}
+
+/// How much an active trait level is worth early, from the trait's tags:
+/// teamwide flat effects most, then teamwide percent, then selfish; traits
+/// that don't affect units (economy) little; one-unit traits a little.
+pub fn trait_weight(t: &tft::model::Trait) -> f64 {
+    use tft::traits::{Scope, Value};
+    if t.breakpoints.first().is_none_or(|&b| b <= 1) {
+        return 0.2;
+    }
+    match t.tags.as_ref().map(|g| (g.scope, g.value)) {
+        Some((Scope::Teamwide, Some(Value::Flat))) => 1.5,
+        Some((Scope::Teamwide, _)) => 1.2,
+        Some((Scope::Selfish, _)) => 1.0,
+        Some((Scope::Other, _)) => 0.3,
+        None => 1.0,
+    }
 }
 
 /// Strength within its cost from the tier lists (S to D).
@@ -43,7 +63,16 @@ pub fn from_dataset(rules: &Rules, data: &Dataset, inv: &Inventory) -> SetData {
     let (holds, _) = tft::plan::hold_units(data, inv);
     let top = holds.iter().map(|h| h.score).fold(0.0, f64::max).max(1e-9);
     let line = units.iter().map(|u| holds.iter().find(|h| h.unit == u.api).map_or(0.0, |h| h.score / top * 1.5)).collect();
-    SetData { pool, power, line, typical: COST_POWER[0] * 1.8 + COST_POWER[0] + COST_POWER[1] }
+    // Traits: the ones units have, with their breakpoints and early weight.
+    let mut trait_ids: Vec<&str> = units.iter().flat_map(|u| u.traits.iter().map(String::as_str)).filter(|t| data.traits.contains_key(*t)).collect();
+    trait_ids.sort_unstable();
+    trait_ids.dedup();
+    let breaks: Vec<Vec<u32>> = trait_ids.iter().map(|t| data.traits[*t].breakpoints.clone()).collect();
+    let weight: Vec<f64> = trait_ids.iter().map(|t| trait_weight(&data.traits[*t])).collect();
+    let traits: Vec<Vec<usize>> = units.iter().map(|u| u.traits.iter().filter_map(|t| trait_ids.iter().position(|x| x == t)).collect()).collect();
+    let typical = COST_POWER[0] * 1.8 + COST_POWER[0] + COST_POWER[1] + crate::stage1::TRAIT_LEVEL;
+    let eval = crate::stage1::Eval { power: power.clone(), typical, traits, breaks, weight };
+    SetData { pool, power, line, typical, eval }
 }
 
 #[cfg(test)]
@@ -71,5 +100,7 @@ mod tests {
         assert!(s.line[s.pool.index("A").unwrap()] > 0.0);
         assert_eq!(s.line[s.pool.index("B").unwrap()], 0.0);
         assert!(s.typical > 4.0);
+        // A and C share trait T (breakpoint unknown here: no trait entry).
+        assert_eq!(s.eval.traits.len(), s.pool.units.len());
     }
 }

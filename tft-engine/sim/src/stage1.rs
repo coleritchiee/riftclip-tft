@@ -62,13 +62,55 @@ pub fn unit_value(p: &Player, unit: usize, power: &[f64], line: &[f64], policy: 
     power[unit] + line[unit] * policy.line_weight + pair
 }
 
+/// What scoring a board needs: each unit's power (a 1★ 1-cost = 1.0), what
+/// a typical 2-1 board sums to, and the units' traits for synergy.
+#[derive(Debug, Clone, Default)]
+pub struct Eval {
+    pub power: Vec<f64>,
+    pub typical: f64,
+    /// Per unit: indices into `breaks`/`weight`.
+    pub traits: Vec<Vec<usize>>,
+    /// Per trait: the unit counts that activate each level.
+    pub breaks: Vec<Vec<u32>>,
+    /// Per trait: how much an active level is worth early (teamwide flat
+    /// effects most, selfish ones less, economy and other traits little).
+    pub weight: Vec<f64>,
+}
+
+/// Strength one active trait level adds at weight 1.0 (a 1★ 1-cost = 1.0).
+pub const TRAIT_LEVEL: f64 = 0.3;
+
+impl Eval {
+    /// Units only, no traits.
+    pub fn plain(power: Vec<f64>, typical: f64) -> Eval {
+        let n = power.len();
+        Eval { power, typical, traits: vec![Vec::new(); n], ..Default::default() }
+    }
+
+    /// The trait strength of a set of fielded units (each unit counted once).
+    pub fn synergy(&self, units: &[usize]) -> f64 {
+        let mut seen: Vec<usize> = units.to_vec();
+        seen.sort_unstable();
+        seen.dedup();
+        let mut count = vec![0u32; self.breaks.len()];
+        for u in seen {
+            for &t in self.traits.get(u).map(Vec::as_slice).unwrap_or(&[]) {
+                count[t] += 1;
+            }
+        }
+        count.iter().enumerate().map(|(t, &n)| self.breaks[t].iter().filter(|&&b| n >= b).count() as f64 * TRAIT_LEVEL * self.weight[t]).sum()
+    }
+}
+
 /// The strongest board the player can field (up to the level), as one
-/// number. A typical 2-1 board scores about 1.0 (the forecast's scale):
-/// `typical` is what a typical 2-1 board sums to.
-pub fn board_strength(p: &Player, power: &[f64], typical: f64) -> f64 {
-    let mut s: Vec<f64> = p.units.iter().map(|o| power[o.unit] * STAR_MULT[o.stars as usize]).collect();
-    s.sort_by(|a, b| b.total_cmp(a));
-    s.iter().take(p.level as usize).sum::<f64>() / typical.max(1e-9)
+/// number; a typical 2-1 board scores about 1.0 (the forecast's scale).
+/// Units by power and stars, plus the traits they activate.
+pub fn board_strength(p: &Player, ev: &Eval) -> f64 {
+    let mut s: Vec<(f64, usize)> = p.units.iter().map(|o| (ev.power[o.unit] * STAR_MULT[o.stars as usize], o.unit)).collect();
+    s.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let fielded: Vec<(f64, usize)> = s.into_iter().take(p.level as usize).collect();
+    let units: Vec<usize> = fielded.iter().map(|x| x.1).collect();
+    (fielded.iter().map(|x| x.0).sum::<f64>() + ev.synergy(&units)) / ev.typical.max(1e-9)
 }
 
 /// One stage 1 shop: buy what's worth it (best first), while it keeps the
@@ -124,16 +166,28 @@ pub fn play_stage1(rules: &Rules, s1: &Stage1Rules, pool: &mut Pool, carousel: u
         p.units.push(Owned { unit: carousel, stars: 1 });
     }
     p.gold = s1.start_gold;
-    for r in 0..3u32 {
+    finish_stage1(rules, s1, pool, &mut p, 0, power, line, policy, rng);
+    p
+}
+
+/// Play stage 1 on from shop round `from` (0 = 1-2's shop) with the policy,
+/// then the end-of-stage XP and sell-down: the state the 2-1 decision starts from.
+#[allow(clippy::too_many_arguments)]
+pub fn finish_stage1(rules: &Rules, s1: &Stage1Rules, pool: &mut Pool, p: &mut Player, from: u32, power: &[f64], line: &[f64], policy: &Policy, rng: &mut Rng) {
+    for r in from..3u32 {
         p.add_xp(rules, rules.xp_per_round);
         let shop = pool.shop(rules, p.level, rng);
         let income_left: u32 = s1.gold_per_round[(r as usize + 1).min(3)..].iter().sum();
-        shop_turn(rules, pool, &mut p, &shop, power, line, policy, 3 - r, income_left);
-        p.gold += s1.gold_per_round[r as usize] + rng.below(s1.orb_extra as u64 + 1) as u32;
+        shop_turn(rules, pool, p, &shop, power, line, policy, 3 - r, income_left);
+        p.gold += round_gold(s1, r, rng);
     }
     p.add_xp(rules, rules.xp_per_round);
-    sell_to_target(pool, &mut p, power, line, policy);
-    p
+    sell_to_target(pool, p, power, line, policy);
+}
+
+/// Gold a stage 1 round pays (orbs vary).
+pub fn round_gold(s1: &Stage1Rules, round: u32, rng: &mut Rng) -> u32 {
+    s1.gold_per_round[round as usize] + rng.below(s1.orb_extra as u64 + 1) as u32
 }
 
 #[cfg(test)]
@@ -178,8 +232,17 @@ mod tests {
         let mut p = Player::new(&r);
         p.level = 2;
         p.units = vec![Owned { unit: 0, stars: 2 }, Owned { unit: 1, stars: 1 }, Owned { unit: 2, stars: 1 }];
-        let s = board_strength(&p, &power, 1.0);
+        let s = board_strength(&p, &Eval::plain(power.clone(), 1.0));
         assert!((s - (power[0] * 1.8 + power[1])).abs() < 1e-9);
+        // Two units sharing a trait at breakpoint 2 add one trait level.
+        let mut ev = Eval::plain(power.clone(), 1.0);
+        ev.breaks = vec![vec![2, 4]];
+        ev.weight = vec![1.5];
+        ev.traits[0] = vec![0];
+        ev.traits[1] = vec![0];
+        assert!((board_strength(&p, &ev) - s - TRAIT_LEVEL * 1.5).abs() < 1e-9);
+        // The same unit twice counts once for traits.
+        assert_eq!(ev.synergy(&[0, 0]), 0.0);
     }
 
     #[test]
