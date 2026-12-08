@@ -12,6 +12,7 @@ mod commands;
 mod overlay_proc;
 mod replay_window;
 mod shop_reader;
+mod storage;
 
 use engine::overlay::Phase;
 use engine::real::GameRecorder;
@@ -604,6 +605,13 @@ fn main() {
             commands::match_details,
             commands::list_clips,
             commands::create_clip,
+            commands::set_clip_audio,
+            commands::list_microphones,
+            storage::storage_overview,
+            storage::delete_recordings,
+            storage::clear_web_cache,
+            storage::set_clip_web,
+            storage::cloud_wipe,
             commands::rename_clip,
             commands::delete_clip,
             commands::set_favorite,

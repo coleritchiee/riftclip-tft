@@ -21,6 +21,8 @@ pub fn remux_args(src: &Path, dst: &Path) -> Vec<OsString> {
     vec![
         "-y".into(), "-v".into(), "error".into(),
         "-i".into(), src.into(),
+        // Every track: with Discord or the microphone recorded there are several sounds.
+        "-map".into(), "0".into(),
         "-c".into(), "copy".into(),
         "-movflags".into(), "+faststart".into(),
         dst.into(),
@@ -92,6 +94,34 @@ pub fn cut_args(src: &Path, start: f64, end: f64, dst: &Path) -> Vec<OsString> {
     ]
 }
 
+/// Arguments to cut `[start, end]` out of `src` like [`cut_args`], with the
+/// sound made from other audio tracks than the first: `mix` lists (audio
+/// track index, volume). The picture is copied; only the sound is encoded.
+/// The tracks are added with `amerge` and `pan` (exact sums, on any ffmpeg).
+pub fn cut_mix_args(src: &Path, start: f64, end: f64, dst: &Path, mix: &[(usize, f32)]) -> Vec<OsString> {
+    let inputs: String = mix.iter().map(|(t, _)| format!("[0:a:{t}]")).collect();
+    let (left, right): (Vec<String>, Vec<String>) = mix
+        .iter()
+        .enumerate()
+        .map(|(i, (_, v))| (format!("{v:.2}*c{}", 2 * i), format!("{v:.2}*c{}", 2 * i + 1)))
+        .unzip();
+    let merge = if mix.len() > 1 { format!("amerge=inputs={},", mix.len()) } else { String::new() };
+    let graph = format!("{inputs}{merge}pan=stereo|c0={}|c1={}[aout]", left.join("+"), right.join("+"));
+    vec![
+        "-y".into(), "-v".into(), "error".into(),
+        "-ss".into(), secs(start),
+        "-i".into(), src.into(),
+        "-t".into(), secs(end - start),
+        "-filter_complex".into(), graph.into(),
+        "-map".into(), "0:v:0".into(), "-map".into(), "[aout]".into(),
+        "-c:v".into(), "copy".into(),
+        "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(),
+        "-avoid_negative_ts".into(), "make_zero".into(),
+        "-movflags".into(), "+faststart".into(),
+        dst.into(),
+    ]
+}
+
 /// Arguments to copy `src` to `dst` (made seekable) with the sound moved
 /// `audio_earlier_ms` earlier relative to the picture (negative: later),
 /// without re-encoding: the other track is started that much later.
@@ -102,7 +132,7 @@ pub fn sync_args(src: &Path, dst: &Path, audio_earlier_ms: f64) -> Vec<OsString>
         "-y".into(), "-v".into(), "error".into(),
         "-itsoffset".into(), video_offset.into(), "-i".into(), src.into(),
         "-itsoffset".into(), audio_offset.into(), "-i".into(), src.into(),
-        "-map".into(), "0:v:0".into(), "-map".into(), "1:a:0?".into(),
+        "-map".into(), "0:v:0".into(), "-map".into(), "1:a?".into(),
         "-c".into(), "copy".into(),
         "-movflags".into(), "+faststart".into(),
         dst.into(),
@@ -116,6 +146,7 @@ pub fn concat_args(list: &Path, dst: &Path) -> Vec<OsString> {
         "-y".into(), "-v".into(), "error".into(),
         "-f".into(), "concat".into(), "-safe".into(), "0".into(),
         "-i".into(), list.into(),
+        "-map".into(), "0".into(),
         "-c".into(), "copy".into(),
         "-movflags".into(), "+faststart".into(),
         dst.into(),
@@ -411,6 +442,18 @@ impl Ffmpeg {
         // Just after the keyframe, so rounding can never land the seek on the
         // keyframe before it.
         self.run(cut_args(src, from + 0.002, end, dst))?;
+        Ok(from)
+    }
+
+    /// [`Ffmpeg::cut`] with the sound mixed from other audio tracks (see
+    /// [`cut_mix_args`]); `None` keeps the first track as it is.
+    pub fn cut_with_audio(&self, src: &Path, start: f64, end: f64, dst: &Path, mix: Option<&[(usize, f32)]>) -> Result<f64> {
+        let Some(mix) = mix.filter(|m| !m.is_empty()) else { return self.cut(src, start, end, dst) };
+        if end <= start {
+            return Err(Error::Ffmpeg("clip end must be after its start".into()));
+        }
+        let from = self.keyframe_at_or_before(src, start).unwrap_or(start);
+        self.run(cut_mix_args(src, from + 0.002, end, dst, mix))?;
         Ok(from)
     }
 

@@ -1,4 +1,5 @@
 mod audio;
+pub(crate) use audio::microphones;
 mod capture;
 mod encoder;
 mod window;
@@ -57,6 +58,7 @@ pub(crate) struct Recording {
     capture: capture::Capture,
     audio: Option<audio::AudioThread>,
     audio_error: Option<String>,
+    audio_tracks: Vec<String>,
     width: u32,
     height: u32,
     /// The captured window, as a raw handle value so the struct stays `Send`.
@@ -80,7 +82,7 @@ pub(crate) fn start(target: &Target, output: &Path, settings: &Settings) -> Resu
     // Open the audio device before the encoder so we know whether the file
     // gets an audio track.
     let (pending_audio, audio_error) = if settings.audio {
-        match audio::AudioThread::open(found.pid) {
+        match audio::AudioThread::open(found.pid, &settings.audio_sources) {
             Ok(a) => (Some(a), None),
             Err(e) => (None, Some(e)),
         }
@@ -88,7 +90,8 @@ pub(crate) fn start(target: &Target, output: &Path, settings: &Settings) -> Resu
         (None, None)
     };
 
-    let encoder = Encoder::new(&device, output, width, height, settings, pending_audio.is_some())?;
+    let audio_tracks = pending_audio.as_ref().map(|a| a.tracks.clone()).unwrap_or_default();
+    let encoder = Encoder::new(&device, output, width, height, settings, audio_tracks.len())?;
     let shared = Arc::new(Shared {
         encoder,
         start: qpc_100ns(),
@@ -103,7 +106,7 @@ pub(crate) fn start(target: &Target, output: &Path, settings: &Settings) -> Resu
     let audio = pending_audio.map(|a| a.begin(shared.clone()));
     let capture = source.start(shared.clone(), settings)?;
 
-    Ok(Recording { shared, capture, audio, audio_error, width, height, hwnd: found.hwnd.0 as isize })
+    Ok(Recording { shared, capture, audio, audio_error, audio_tracks, width, height, hwnd: found.hwnd.0 as isize })
 }
 
 impl Recording {
@@ -128,6 +131,7 @@ impl Recording {
             audio: self.audio.is_some(),
             audio_error: self.audio_error.clone(),
             audio_sync: None,
+            audio_tracks: self.audio_tracks.clone(),
             duration: self.elapsed(),
         }
     }

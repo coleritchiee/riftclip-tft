@@ -25,6 +25,8 @@ pub trait ActiveRecording {
 pub struct Stopped {
     pub duration: f64,
     pub note: Option<String>,
+    /// What each audio track of the file holds (see `library::audiomix`).
+    pub audio_tracks: Vec<String>,
 }
 
 /// Stand-in clock used when recording is off or failed to start, so events
@@ -39,7 +41,7 @@ impl ActiveRecording for NoRecording {
         true
     }
     fn stop(self: Box<Self>) -> Result<Stopped, String> {
-        Ok(Stopped { duration: self.0.elapsed().as_secs_f64(), note: None })
+        Ok(Stopped { duration: self.0.elapsed().as_secs_f64(), note: None, audio_tracks: Vec::new() })
     }
 }
 
@@ -517,14 +519,17 @@ impl Engine {
     fn finish(&mut self, now_unix: i64) -> library::Result<PostJob> {
         let s = self.session.take().expect("finish is only called with a session");
         let fallback = s.recording.elapsed();
-        let (part, recorder_note, stop_error) = match s.recording.stop() {
-            Ok(d) => (d.duration, d.note, None),
-            Err(e) => (fallback, None, Some(e)),
+        let (part, recorder_note, stop_error, audio_tracks) = match s.recording.stop() {
+            Ok(d) => (d.duration, d.note, None, d.audio_tracks),
+            Err(e) => (fallback, None, Some(e), Vec::new()),
         };
         let duration = s.offset + part;
         // Final scoreboard as last seen.
         self.lib.set_players(s.match_id, &player_rows(&s.last_data, &self.ranks))?;
         self.lib.finish_match(s.match_id, duration, s.result)?;
+        if !audio_tracks.is_empty() {
+            self.lib.set_match_audio_tracks(s.match_id, &audio_tracks)?;
+        }
         self.ranks.clear();
         self.queue.clear();
         self.region.clear();

@@ -47,7 +47,7 @@ impl ActiveRecording for FakeRec {
         self.0.window_open.get()
     }
     fn stop(self: Box<Self>) -> Result<Stopped, String> {
-        Ok(Stopped { duration: self.0.clock.get(), note: Some("fake recorder".into()) })
+        Ok(Stopped { duration: self.0.clock.get(), note: Some("fake recorder".into()), audio_tracks: Vec::new() })
     }
 }
 

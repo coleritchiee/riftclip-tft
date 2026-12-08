@@ -51,7 +51,7 @@ fn cut_rename_and_delete() {
     let (lib, id, rec) = setup(dir.path());
     let ff = Ffmpeg::locate(None);
 
-    let clip = create_clip(&lib, &ff, dir.path(), id, 5.0, 11.0, "  Nice flash  ", 1_794_421_805).unwrap();
+    let clip = create_clip(&lib, &ff, dir.path(), id, 5.0, 11.0, "  Nice flash  ", "", &library::AudioSettings::default(), 1_794_421_805).unwrap();
     assert_eq!(clip.title, "Nice flash");
     assert_eq!((clip.start, clip.end, clip.auto, clip.match_id), (5.0, 11.0, false, Some(id)));
     assert!(clip.path.ends_with("2026-11-11_18-30-05_Nice-flash.mp4"));
@@ -61,17 +61,17 @@ fn cut_rename_and_delete() {
     assert!(Path::new(clip.thumbnail_path.as_ref().unwrap()).is_file());
 
     // Same title in the same second gets its own file; the range is clamped to the recording.
-    let second = create_clip(&lib, &ff, dir.path(), id, -3.0, 500.0, "Nice flash", 1_794_421_805).unwrap();
+    let second = create_clip(&lib, &ff, dir.path(), id, -3.0, 500.0, "Nice flash", "", &library::AudioSettings::default(), 1_794_421_805).unwrap();
     assert_ne!(second.path, clip.path);
     assert_eq!((second.start, second.end), (0.0, 20.0));
     // An empty title falls back to "Clip".
-    assert_eq!(create_clip(&lib, &ff, dir.path(), id, 1.0, 3.0, " ", 1).unwrap().title, "Clip");
+    assert_eq!(create_clip(&lib, &ff, dir.path(), id, 1.0, 3.0, " ", "", &library::AudioSettings::default(), 1).unwrap().title, "Clip");
 
     // Refusals.
-    assert!(create_clip(&lib, &ff, dir.path(), id, 5.0, 5.5, "x", 1).unwrap_err().contains("at least"));
-    assert!(create_clip(&lib, &ff, dir.path(), id, 9.0, 4.0, "x", 1).is_err());
-    assert!(create_clip(&lib, &ff, dir.path(), id, f64::NAN, 4.0, "x", 1).is_err());
-    assert!(create_clip(&lib, &ff, dir.path(), 999, 1.0, 5.0, "x", 1).unwrap_err().contains("no longer exists"));
+    assert!(create_clip(&lib, &ff, dir.path(), id, 5.0, 5.5, "x", "", &library::AudioSettings::default(), 1).unwrap_err().contains("at least"));
+    assert!(create_clip(&lib, &ff, dir.path(), id, 9.0, 4.0, "x", "", &library::AudioSettings::default(), 1).is_err());
+    assert!(create_clip(&lib, &ff, dir.path(), id, f64::NAN, 4.0, "x", "", &library::AudioSettings::default(), 1).is_err());
+    assert!(create_clip(&lib, &ff, dir.path(), 999, 1.0, 5.0, "x", "", &library::AudioSettings::default(), 1).unwrap_err().contains("no longer exists"));
 
     // Deleting a clip removes its files.
     delete_clip(&lib, clip.id).unwrap();
@@ -84,7 +84,7 @@ fn cut_rename_and_delete() {
     delete_recording(&lib, id).unwrap();
     assert!(!rec.exists());
     assert_eq!(lib.get_match(id).unwrap().recording_path, None);
-    assert!(create_clip(&lib, &ff, dir.path(), id, 1.0, 5.0, "x", 1).unwrap_err().contains("no recording"));
+    assert!(create_clip(&lib, &ff, dir.path(), id, 1.0, 5.0, "x", "", &library::AudioSettings::default(), 1).unwrap_err().contains("no recording"));
     assert!(Path::new(&second.path).is_file());
 
     // Deleting the match removes its thumbnail; clips survive without a match.
@@ -118,7 +118,7 @@ fn clips_are_cut_again_from_their_recording() {
     let dir = tempfile::tempdir().unwrap();
     let (lib, id, _rec) = setup(dir.path());
     let ff = Ffmpeg::new("ffmpeg");
-    let clip = create_clip(&lib, &ff, dir.path(), id, 5.5, 11.0, "Kill", 1).unwrap();
+    let clip = create_clip(&lib, &ff, dir.path(), id, 5.5, 11.0, "Kill", "", &library::AudioSettings::default(), 1).unwrap();
     // As an older version stored it: the start asked for, not the keyframe.
     lib.set_clip_start(clip.id, 5.5).unwrap();
     std::fs::write(&clip.path, b"old file").unwrap();
@@ -131,7 +131,7 @@ fn clips_are_cut_again_from_their_recording() {
     }
 
     let mut seen = Vec::new();
-    let r = recut_clips(&lib, &ff, None, &mut |d, t| seen.push((d, t))).unwrap();
+    let r = recut_clips(&lib, &ff, None, &library::AudioSettings::default(), &mut |d, t| seen.push((d, t))).unwrap();
     assert_eq!((r.recut, r.no_recording, r.failed.len()), (1, 2, 0), "{r:?}");
     assert_eq!(seen.last(), Some(&(1, 1)));
     let after = lib.get_clip(clip.id).unwrap();
@@ -141,6 +141,6 @@ fn clips_are_cut_again_from_their_recording() {
     assert!(!Path::new(&after.path).with_extension("recut.mp4").exists(), "no temporary file left");
 
     // The match being recorded is left alone.
-    let r = recut_clips(&lib, &ff, Some(id), &mut |_, _| {}).unwrap();
+    let r = recut_clips(&lib, &ff, Some(id), &library::AudioSettings::default(), &mut |_, _| {}).unwrap();
     assert_eq!((r.recut, r.no_recording), (0, 3));
 }

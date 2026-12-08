@@ -1,4 +1,5 @@
-//! Records one window plus that process's audio to a fragmented MP4 using
+//! Records one window plus that process's audio (and optionally Discord, the
+//! microphone or the whole computer's sound) to a fragmented MP4 using
 //! Windows Graphics Capture, a hardware H.264 encoder and WASAPI process
 //! loopback. Nothing is injected into the captured process.
 //!
@@ -8,6 +9,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+pub mod mix;
 pub mod screen_text;
 pub mod sync;
 #[cfg(windows)]
@@ -52,12 +54,67 @@ pub struct Settings {
     /// Capture the target process's audio. If audio capture cannot start the
     /// recording continues without it (see `Stats::audio`).
     pub audio: bool,
+    /// Which sounds go into the audio track, and how loud.
+    pub audio_sources: AudioSources,
     pub capture_cursor: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { fps: 60, bitrate_kbps: 20_000, keyframe_interval_secs: 1, audio: true, capture_cursor: true }
+        Settings { fps: 60, bitrate_kbps: 20_000, keyframe_interval_secs: 1, audio: true, audio_sources: AudioSources::default(), capture_cursor: true }
+    }
+}
+
+/// The microphones that can be recorded: (device id, name). Empty when
+/// there are none or off Windows.
+pub fn microphones() -> Vec<(String, String)> {
+    #[cfg(windows)]
+    {
+        win::microphones()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// The sounds recorded besides the game's. With more than one source, the
+/// file gets the default mix as its first audio track and then each source on
+/// its own track ("game", "discord", "mic", "system"), so clips can be cut
+/// with another choice later; see `Stats::audio_tracks`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AudioSources {
+    /// Everything the computer plays (the default output device).
+    pub whole_computer: bool,
+    /// Discord's voice chat: what Discord plays, i.e. the others' voices.
+    pub discord: bool,
+    /// A microphone (your own voice), as the microphone hears it.
+    pub mic: bool,
+    /// Which microphone: a device id from [`microphones`]; empty for the
+    /// Windows default.
+    pub mic_device: String,
+    /// Volumes in the default mix, 1.0 = as played.
+    pub game_volume: f32,
+    pub discord_volume: f32,
+    pub mic_volume: f32,
+    pub system_volume: f32,
+    /// The sources in the default mix (names as above).
+    pub mix: Vec<String>,
+}
+
+impl Default for AudioSources {
+    fn default() -> Self {
+        AudioSources {
+            whole_computer: false,
+            discord: false,
+            mic: false,
+            mic_device: String::new(),
+            game_volume: 1.0,
+            discord_volume: 1.0,
+            mic_volume: 1.0,
+            system_volume: 1.0,
+            mix: vec!["game".into()],
+        }
     }
 }
 
@@ -77,6 +134,9 @@ pub struct Stats {
     pub audio_error: Option<String>,
     /// After stopping: how much the audio had to be realigned with the video.
     pub audio_sync: Option<String>,
+    /// What each audio track holds, in order: one source's name, or
+    /// "mix:game,discord" for the default mix of those sources.
+    pub audio_tracks: Vec<String>,
     pub duration: Duration,
 }
 

@@ -138,7 +138,11 @@ fn run(app: &AppHandle, job: Job) {
         &|| cloud.stop.load(Ordering::Relaxed) || in_match(),
     );
     // Then the clips: web copies of favorites and recent clips.
-    let opts = cloud::ClipOptions { favorites: settings.cloud.clips_favorites, recent_days: settings.cloud.clips_recent_days };
+    let opts = cloud::ClipOptions {
+        favorites: settings.cloud.clips_favorites,
+        recent_days: settings.cloud.clips_recent_days,
+        budget_bytes: settings.cloud.clips_budget_mb as i64 * 1024 * 1024,
+    };
     let clips = match &result {
         Ok(_) => {
             set(&|s| {
@@ -172,6 +176,9 @@ fn run(app: &AppHandle, job: Job) {
             let mut said = report.describe();
             if clips.uploaded + clips.removed > 0 {
                 said = format!("{said}; clips: {} uploaded, {} removed", clips.uploaded, clips.removed);
+            }
+            if clips.over_budget > 0 {
+                said = format!("{said}; {} clips left off to stay within the space limit", clips.over_budget);
             }
             s.last_result = said;
             s.clips_online = clips.online;

@@ -2,7 +2,7 @@
 //! clips, recordings and matches together with their files.
 
 use crate::naming::{clips_dir, path_string, slug, timestamp};
-use library::{ClipRow, Ffmpeg, Library, NewClip};
+use library::{AudioSettings, ClipRow, Ffmpeg, Library, NewClip};
 use std::path::Path;
 
 /// Shortest clip that can be saved, in seconds.
@@ -23,6 +23,8 @@ pub fn create_clip(
     start: f64,
     end: f64,
     title: &str,
+    audio: &str,
+    volumes: &AudioSettings,
     now_unix: i64,
 ) -> Result<ClipRow, String> {
     let m = lib.get_match(match_id).map_err(|_| "That match no longer exists.".to_string())?;
@@ -53,7 +55,10 @@ pub fn create_clip(
     }
     let clip = dir.join(format!("{name}.mp4"));
     // The clip really starts on the keyframe at or before `start`.
-    let start = ffmpeg.cut(Path::new(&recording), start, end, &clip).map_err(|e| format!("Could not cut the clip: {e}"))?;
+    let mix = library::audiomix::plan(&m.audio_tracks, audio, volumes);
+    let start = ffmpeg
+        .cut_with_audio(Path::new(&recording), start, end, &clip, mix.as_deref())
+        .map_err(|e| format!("Could not cut the clip: {e}"))?;
     let thumb = dir.join(format!("{name}.jpg"));
     let thumb_ok = ffmpeg.thumbnail(&clip, (end - start) * 0.5, &thumb).is_ok();
 
@@ -69,7 +74,37 @@ pub fn create_clip(
             created_at: now_unix,
         })
         .map_err(|e| e.to_string())?;
+    if m.audio_tracks.len() > 1 && !audio.is_empty() {
+        lib.set_clip_audio(id, audio).map_err(|e| e.to_string())?;
+    }
     lib.get_clip(id).map_err(|e| e.to_string())
+}
+
+/// Cut a clip again from its match's recording with another sound (an
+/// `audiomix` preset), replacing its file. Needs the full recording.
+pub fn set_clip_audio(lib: &Library, ffmpeg: &Ffmpeg, clip_id: i64, audio: &str, volumes: &AudioSettings) -> Result<ClipRow, String> {
+    let c = lib.get_clip(clip_id).map_err(|_| "That clip no longer exists.".to_string())?;
+    let m = c.match_id.and_then(|id| lib.get_match(id).ok()).ok_or("This clip belongs to no match.")?;
+    let recording = m
+        .recording_path
+        .clone()
+        .filter(|p| Path::new(p).is_file() && !p.ends_with(".rec.mp4"))
+        .ok_or("The full recording of this match is no longer kept, so its sound can't be changed.")?;
+    if m.audio_tracks.len() < 2 {
+        return Err("This match was recorded with one sound only.".into());
+    }
+    let path = Path::new(&c.path);
+    let tmp = path.with_extension("audio.mp4");
+    let mix = library::audiomix::plan(&m.audio_tracks, audio, volumes);
+    let result = ffmpeg.cut_with_audio(Path::new(&recording), c.start, c.end, &tmp, mix.as_deref()).map_err(|e| e.to_string()).and_then(|_| {
+        std::fs::rename(&tmp, path).map_err(|e| format!("could not replace the file (is it playing?): {e}"))
+    });
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Could not change the sound: {e}"));
+    }
+    lib.set_clip_audio(clip_id, audio).map_err(|e| e.to_string())?;
+    lib.get_clip(clip_id).map_err(|e| e.to_string())
 }
 
 /// Remove a clip from the library and delete its files.
@@ -136,7 +171,7 @@ pub struct RecutReport {
 /// could have their sound up to a second ahead of the picture (see
 /// [`Ffmpeg::cut`]); cut again they are in step. `skip_match` (the match
 /// being recorded) is left alone. `progress(done, total)` follows the work.
-pub fn recut_clips(lib: &Library, ffmpeg: &Ffmpeg, skip_match: Option<i64>, progress: &mut dyn FnMut(usize, usize)) -> Result<RecutReport, String> {
+pub fn recut_clips(lib: &Library, ffmpeg: &Ffmpeg, skip_match: Option<i64>, volumes: &AudioSettings, progress: &mut dyn FnMut(usize, usize)) -> Result<RecutReport, String> {
     let clips = lib.clips(None).map_err(|e| e.to_string())?;
     let mut report = RecutReport::default();
     let mut work = Vec::new();
@@ -145,21 +180,23 @@ pub fn recut_clips(lib: &Library, ffmpeg: &Ffmpeg, skip_match: Option<i64>, prog
             .match_id
             .filter(|id| Some(*id) != skip_match)
             .and_then(|id| lib.get_match(id).ok())
-            .and_then(|m| m.recording_path)
             // A finished match's recording (a match still being recorded has a .rec.mp4).
-            .filter(|p| Path::new(p).is_file() && !p.ends_with(".rec.mp4"));
+            .filter(|m| m.recording_path.as_deref().is_some_and(|p| Path::new(p).is_file() && !p.ends_with(".rec.mp4")));
         match recording {
-            Some(r) => work.push((c, r)),
+            Some(m) => {
+                let mix = library::audiomix::plan(&m.audio_tracks, &c.audio, volumes);
+                work.push((c, m.recording_path.unwrap_or_default(), mix))
+            }
             None => report.no_recording += 1,
         }
     }
     let total = work.len();
     progress(0, total);
-    for (i, (c, recording)) in work.into_iter().enumerate() {
+    for (i, (c, recording, mix)) in work.into_iter().enumerate() {
         let path = Path::new(&c.path);
         // Cut beside the clip, then replace it, so a failure leaves the old one.
         let tmp = path.with_extension("recut.mp4");
-        let result = ffmpeg.cut(Path::new(&recording), c.start, c.end, &tmp).map_err(|e| e.to_string()).and_then(|start| {
+        let result = ffmpeg.cut_with_audio(Path::new(&recording), c.start, c.end, &tmp, mix.as_deref()).map_err(|e| e.to_string()).and_then(|start| {
             std::fs::rename(&tmp, path).map_err(|e| format!("could not replace the file (is it playing?): {e}"))?;
             if let Some(thumb) = &c.thumbnail_path {
                 let _ = ffmpeg.thumbnail(path, (c.end - start) * 0.5, Path::new(thumb));

@@ -241,6 +241,15 @@ fn sign_in_upload_change_and_delete() {
     let r = run(&mut lib, &client, &mut session, true, now).unwrap();
     assert_eq!(r.uploaded, 119);
 
+    // Remove everything online; the library on the PC is untouched.
+    let w = cloud::wipe(&lib, &client, &mut session, now).unwrap();
+    assert_eq!((w.matches, w.clips), (119, 0));
+    assert!(fake.lock().unwrap().rows.is_empty(), "no matches or details left online");
+    assert!(lib.cloud_synced().unwrap().is_empty());
+    assert_eq!(lib.list_matches().unwrap().len(), 119);
+    let r = run(&mut lib, &client, &mut session, false, now).unwrap();
+    assert_eq!(r.uploaded, 119, "an upload afterwards puts it all back");
+
     // A used-up refresh token means signed out (checked when there is something to send).
     lib.set_match_result(6, "loss").unwrap();
     let mut stale = session.clone();
@@ -284,7 +293,7 @@ fn clips_go_online_and_leave_again() {
     lib.set_favorite(fav, true).unwrap();
     let recent = add(&lib, "Double kill", now - 3600);
     let _old = add(&lib, "Old kill", now - 30 * 86_400);
-    let opts = cloud::ClipOptions { favorites: true, recent_days: 7 };
+    let opts = cloud::ClipOptions { favorites: true, recent_days: 7, budget_bytes: 0 };
     let work = dir.path().join("web-cache");
     let ff = library::Ffmpeg::new("ffmpeg");
     let run = |lib: &mut Library, session: &mut Session| cloud::sync_clips(lib, &client, session, &ff, &work, opts, now, &mut |_, _| {}, &|| false).unwrap();
@@ -318,6 +327,14 @@ fn clips_go_online_and_leave_again() {
         assert!(!f.rows.contains_key(&("clips".to_string(), fav)));
         assert_eq!(f.rows[&("clips".to_string(), recent)]["info"]["title"], "Double kill at drake");
     }
+
+    // The clip's own choice beats the rules: never, then always.
+    lib.set_clip_web(recent, -1).unwrap();
+    let r = run(&mut lib, &mut session);
+    assert_eq!((r.removed, r.online), (1, 0), "{r:?}");
+    lib.set_clip_web(recent, 1).unwrap();
+    let r = run(&mut lib, &mut session);
+    assert_eq!((r.uploaded, r.online), (1, 1), "{r:?}");
 
     // A deleted clip leaves too.
     lib.delete_clip(recent).unwrap();

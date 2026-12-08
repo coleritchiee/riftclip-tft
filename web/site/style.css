@@ -734,3 +734,21 @@ html[data-look=scoreboard] .day { font-size: 12px; text-transform: uppercase; le
 .sb-named { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px 14px; }
 .sb-named > div { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
 .sb-named .gi { width: 32px; height: 32px; }
+
+/* Me › Storage */
+.st-bar { height: 10px; border-radius: 5px; overflow: hidden; background: var(--s3); margin: 6px 0 10px; }
+.st-bar i { display: block; height: 100%; background: var(--assist); border-radius: 5px; }
+.st-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- stealth mode: no pictures, grey icons */
+html[data-stealth="1"] .champ, html[data-stealth="1"] .picon, html[data-stealth="1"] .gi,
+html[data-stealth="1"] .cl-th, html[data-stealth="1"] .pl-stage, html[data-stealth="1"] .sb-emblem { background-image: none !important; }
+html[data-stealth="1"] .champ { color: var(--dim); background-color: var(--s3); font-weight: 600; text-transform: uppercase; }
+html[data-stealth="1"] .picon, html[data-stealth="1"] .sb-face, html[data-stealth="1"] .sb-emblem { display: none; }
+html[data-stealth="1"] .gi:not(.empty) { background-color: var(--s3); }
+html[data-stealth="1"] .cl-th { background-color: var(--s2); }
+html[data-stealth="1"] .pl-stage { background-color: #111; }
+html[data-stealth="1"] .ev-badge, html[data-stealth="1"] .tl-marker { filter: grayscale(1); }
+html[data-stealth="1"] .sb-rank-b { grid-template-columns: 1fr auto; }
+.st-bar.over i { background: var(--down); }
+.st-warn { margin: 0 0 10px; font-size: 13px; color: var(--down); }

@@ -81,3 +81,41 @@ fn remux_cut_and_thumbnail() {
     assert!(matches!(err, library::Error::Ffmpeg(_)));
     assert!(!Ffmpeg::new(dir.path().join("no-such-ffmpeg")).is_available());
 }
+
+/// A recording with the default mix and each source on its own track: the
+/// remux keeps every track, and a clip can be cut with other tracks mixed.
+#[test]
+fn several_audio_tracks_survive_and_mix() {
+    if !have("ffmpeg") || !have("ffprobe") {
+        eprintln!("skipping: ffmpeg/ffprobe not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let raw = dir.path().join("raw.mp4");
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=60"])
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000"])
+        .args(["-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a", "-ac", "2"])
+        .args(["-t", "12", "-c:v", "libx264", "-preset", "ultrafast", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-bf", "0", "-pix_fmt", "yuv420p"])
+        .args(["-c:a", "aac", "-movflags", "frag_keyframe+empty_moov+default_base_moof"])
+        .arg(&raw)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let ff = Ffmpeg::locate(None);
+    let full = dir.path().join("full.mp4");
+    ff.remux(&raw, &full).unwrap();
+    assert_eq!(stream_kinds(&full), "h264,aac,aac,aac", "every audio track kept");
+
+    let clip = dir.path().join("clip.mp4");
+    let from = ff.cut_with_audio(&full, 4.4, 8.4, &clip, Some(&[(1, 1.0), (2, 0.5)])).unwrap();
+    assert!((3.3..=4.4).contains(&from), "starts on a keyframe: {from}");
+    assert_eq!(stream_kinds(&clip), "h264,aac", "one mixed sound");
+    let d = duration(&clip);
+    assert!((d - (8.4 - from)).abs() < 0.15, "length: {d}");
+
+    // No mix asked for: the first track, copied.
+    let plain = dir.path().join("plain.mp4");
+    ff.cut_with_audio(&full, 4.4, 8.4, &plain, None).unwrap();
+    assert_eq!(stream_kinds(&plain), "h264,aac");
+}

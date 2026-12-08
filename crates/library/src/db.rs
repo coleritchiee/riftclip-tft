@@ -114,6 +114,10 @@ pub struct MatchRow {
     pub thumbnail_path: Option<String>,
     /// The League client's region (e.g. "NA"), for op.gg links; empty if unknown.
     pub region: String,
+    /// What each audio track of the recording holds (see `audiomix`);
+    /// empty for recordings with one track made before this was kept.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub audio_tracks: Vec<String>,
 }
 
 /// A match plus the numbers the match list shows.
@@ -216,6 +220,10 @@ pub struct ClipRow {
     pub title: String,
     pub auto: bool,
     pub created_at: i64,
+    /// The clip's sound (an `audiomix` preset); empty for the recording's own.
+    pub audio: String,
+    /// On the website: 0 by the rules (favorites, recent days), 1 always, -1 never.
+    pub web: i64,
 }
 
 /// Add a column to an existing table if it is not there yet.
@@ -241,7 +249,7 @@ pub struct Library {
 }
 
 const MATCH_COLS: &str =
-    "m.id, m.started_at, m.duration, m.champion, m.game_mode, m.queue, m.result, m.recording_path, m.recording_bytes, m.thumbnail_path, m.region";
+    "m.id, m.started_at, m.duration, m.champion, m.game_mode, m.queue, m.result, m.recording_path, m.recording_bytes, m.thumbnail_path, m.region, m.audio_tracks";
 
 fn match_row(r: &Row) -> rusqlite::Result<MatchRow> {
     Ok(MatchRow {
@@ -256,6 +264,7 @@ fn match_row(r: &Row) -> rusqlite::Result<MatchRow> {
         recording_bytes: r.get(8)?,
         thumbnail_path: r.get(9)?,
         region: r.get(10)?,
+        audio_tracks: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
     })
 }
 
@@ -271,10 +280,12 @@ fn clip_row(r: &Row) -> rusqlite::Result<ClipRow> {
         auto: r.get(7)?,
         created_at: r.get(8)?,
         favorite: r.get(9)?,
+        audio: r.get(10)?,
+        web: r.get(11)?,
     })
 }
 
-const CLIP_COLS: &str = "id, match_id, start_time, end_time, path, thumbnail_path, title, auto, created_at, favorite";
+const CLIP_COLS: &str = "id, match_id, start_time, end_time, path, thumbnail_path, title, auto, created_at, favorite, audio, web";
 
 impl Library {
     pub fn open(path: &Path) -> Result<Self> {
@@ -290,6 +301,9 @@ impl Library {
         conn.execute_batch(SCHEMA)?;
         // Columns added after the first release.
         add_column(&conn, "matches", "region", "TEXT NOT NULL DEFAULT ''")?;
+        add_column(&conn, "matches", "audio_tracks", "TEXT NOT NULL DEFAULT ''")?;
+        add_column(&conn, "clips", "audio", "TEXT NOT NULL DEFAULT ''")?;
+        add_column(&conn, "clips", "web", "INTEGER NOT NULL DEFAULT 0")?;
         add_column(&conn, "players", "riot_id", "TEXT NOT NULL DEFAULT ''")?;
         add_column(&conn, "clips", "favorite", "INTEGER NOT NULL DEFAULT 0")?;
         // Whether the after-match work (finalize, picture, automatic clips)
@@ -372,6 +386,22 @@ impl Library {
             "UPDATE matches SET recording_path = ?2, recording_bytes = ?3 WHERE id = ?1",
             params![id, path, bytes as i64],
         )?)
+    }
+
+    /// Record what each audio track of the match's recording holds.
+    pub fn set_match_audio_tracks(&self, id: i64, tracks: &[String]) -> Result<()> {
+        let text = if tracks.is_empty() { String::new() } else { serde_json::to_string(tracks).unwrap_or_default() };
+        self.changed(self.conn.execute("UPDATE matches SET audio_tracks = ?2 WHERE id = ?1", params![id, text])?)
+    }
+
+    /// Whether a clip goes on the website: 0 by the rules, 1 always, -1 never.
+    pub fn set_clip_web(&self, id: i64, web: i64) -> Result<()> {
+        self.changed(self.conn.execute("UPDATE clips SET web = ?2 WHERE id = ?1", params![id, web.clamp(-1, 1)])?)
+    }
+
+    /// Set a clip's sound (an `audiomix` preset; empty for the recording's own).
+    pub fn set_clip_audio(&self, id: i64, audio: &str) -> Result<()> {
+        self.changed(self.conn.execute("UPDATE clips SET audio = ?2 WHERE id = ?1", params![id, audio])?)
     }
 
     pub fn set_match_region(&self, id: i64, region: &str) -> Result<()> {
@@ -561,11 +591,11 @@ impl Library {
         let rows = stmt.query_map([], |r| {
             Ok(MatchSummary {
                 row: match_row(r)?,
-                kills: r.get(11)?,
-                deaths: r.get(12)?,
-                assists: r.get(13)?,
-                clip_count: r.get(14)?,
-                account: r.get::<_, Option<String>>(15)?.unwrap_or_default(),
+                kills: r.get(12)?,
+                deaths: r.get(13)?,
+                assists: r.get(14)?,
+                clip_count: r.get(15)?,
+                account: r.get::<_, Option<String>>(16)?.unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -851,11 +881,13 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Ids of the matches played before `match_id`, newest first.
+    /// Ids of the matches played before `match_id`, newest first. Practice
+    /// Tool games only count when `match_id` is one too.
     pub fn earlier_match_ids(&self, match_id: i64, limit: u32) -> Result<Vec<i64>> {
         let mut stmt = self.conn.prepare(
             "SELECT m.id FROM matches m, matches cur WHERE cur.id = ?1
                AND (m.started_at < cur.started_at OR (m.started_at = cur.started_at AND m.id < cur.id))
+               AND (m.game_mode <> 'PRACTICETOOL' OR cur.game_mode = 'PRACTICETOOL')
              ORDER BY m.started_at DESC, m.id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![match_id, limit], |r| r.get(0))?;

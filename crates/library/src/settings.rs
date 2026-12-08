@@ -149,11 +149,54 @@ pub struct CloudSettings {
     pub clips_favorites: bool,
     /// Also put online every clip from this many recent days (0: none).
     pub clips_recent_days: u32,
+    /// Space the clips' web copies may take online, in MB (0: no limit).
+    /// The free plan has 1 GB of storage.
+    pub clips_budget_mb: u32,
 }
 
 impl Default for CloudSettings {
     fn default() -> Self {
-        CloudSettings { url: String::new(), anon_key: String::new(), auto_upload: true, clips_favorites: true, clips_recent_days: 7 }
+        CloudSettings { url: String::new(), anon_key: String::new(), auto_upload: true, clips_favorites: true, clips_recent_days: 7, clips_budget_mb: 900 }
+    }
+}
+
+/// The sounds recorded with a match. The game is always recorded; each
+/// source switched on here gets its own audio track too, so clips can be cut
+/// with any of them (see `audiomix`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioSettings {
+    /// Also record everything the computer plays.
+    pub whole_computer: bool,
+    /// Also record Discord voice chat (what Discord plays: the others' voices).
+    pub discord: bool,
+    /// Also record a microphone (your own voice).
+    pub mic: bool,
+    /// Which microphone: a Windows device id; empty for the default.
+    pub mic_device: String,
+    /// Volumes in percent (100 = as played), 0 to 200, used when mixing.
+    pub game_volume: u32,
+    pub discord_volume: u32,
+    pub mic_volume: u32,
+    pub system_volume: u32,
+    /// The sound clips get unless chosen otherwise (an `audiomix` preset);
+    /// also what the full recording plays.
+    pub clip_default: String,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        AudioSettings {
+            whole_computer: false,
+            discord: false,
+            mic: false,
+            mic_device: String::new(),
+            game_volume: 100,
+            discord_volume: 100,
+            mic_volume: 100,
+            system_volume: 100,
+            clip_default: "game_discord".into(),
+        }
     }
 }
 
@@ -184,6 +227,7 @@ pub struct AppSettings {
     /// Move the sound of new recordings this many ms earlier, to make up for
     /// the audio encoder's start-up delay (set from the library's audio sync).
     pub audio_shift_ms: f64,
+    pub audio: AudioSettings,
     pub auto_clips: AutoClipRules,
     /// Delete full recordings older than this many days (0 = never).
     pub retention_days: u32,
@@ -275,6 +319,7 @@ impl Default for AppSettings {
             bitrate_kbps: 20_000,
             fps: 60,
             audio_shift_ms: 0.0,
+            audio: AudioSettings::default(),
             auto_clips: AutoClipRules::default(),
             retention_days: 14,
             keep_recent_recordings: 3,

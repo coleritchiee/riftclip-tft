@@ -23,7 +23,7 @@ pub(crate) struct Encoder {
     allocator: IMFVideoSampleAllocatorEx,
     context: ID3D11DeviceContext,
     video_stream: u32,
-    audio_stream: Option<u32>,
+    audio_streams: Vec<u32>,
     width: u32,
     height: u32,
     // Kept alive for the lifetime of the writer.
@@ -52,7 +52,7 @@ impl Encoder {
         width: u32,
         height: u32,
         settings: &Settings,
-        with_audio: bool,
+        audio_tracks: usize,
     ) -> Result<Self> {
         unsafe {
             MFStartup(MF_VERSION, MFSTARTUP_FULL).ctx("start Media Foundation")?;
@@ -113,7 +113,8 @@ impl Encoder {
                 .ctx("configure video encoder (no hardware H.264 encoder accepted the format)")?;
 
             // --- audio
-            let audio_stream = if with_audio {
+            let mut audio_streams = Vec::with_capacity(audio_tracks);
+            for _ in 0..audio_tracks {
                 let aout = MFCreateMediaType().ctx("audio output type")?;
                 aout.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio).ctx("audio output type")?;
                 aout.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC).ctx("audio output type")?;
@@ -133,10 +134,8 @@ impl Encoder {
                 ain.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, AUDIO_RATE * AUDIO_BLOCK).ctx("audio input type")?;
                 ain.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1).ctx("audio input type")?;
                 writer.SetInputMediaType(stream, &ain, None).ctx("configure audio encoder")?;
-                Some(stream)
-            } else {
-                None
-            };
+                audio_streams.push(stream);
+            }
 
             // A fixed pool of GPU textures to hand frames to the encoder in.
             // When the encoder falls behind the pool runs dry and frames are
@@ -157,7 +156,7 @@ impl Encoder {
             writer.BeginWriting().ctx("begin writing")?;
 
             let context = device.GetImmediateContext().ctx("get D3D context")?;
-            Ok(Encoder { writer, allocator, context, video_stream, audio_stream, width, height, _manager: manager })
+            Ok(Encoder { writer, allocator, context, video_stream, audio_streams, width, height, _manager: manager })
         }
     }
 
@@ -198,9 +197,10 @@ impl Encoder {
         }
     }
 
-    /// Queue interleaved 16-bit stereo PCM starting at `pts` (100 ns units).
-    pub fn write_audio(&self, pcm: &[u8], pts: i64) -> Result<()> {
-        let Some(stream) = self.audio_stream else { return Ok(()) };
+    /// Queue interleaved 16-bit stereo PCM for audio track `track`, starting
+    /// at `pts` (100 ns units).
+    pub fn write_audio(&self, track: usize, pcm: &[u8], pts: i64) -> Result<()> {
+        let Some(&stream) = self.audio_streams.get(track) else { return Ok(()) };
         if pcm.is_empty() {
             return Ok(());
         }

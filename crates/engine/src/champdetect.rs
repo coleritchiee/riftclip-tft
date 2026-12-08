@@ -454,7 +454,7 @@ mod tests {
             .map(|i| {
                 let path = dir.path().join(format!("{i}.mp4"));
                 std::fs::write(&path, b"x").unwrap();
-                library::ClipRow { id: i, favorite: false, match_id: Some(1), start: i as f64 * 100.0, end: i as f64 * 100.0 + 20.0, path: path.to_string_lossy().into(), thumbnail_path: None, title: String::new(), auto: true, created_at: 0 }
+                library::ClipRow { id: i, favorite: false, match_id: Some(1), start: i as f64 * 100.0, end: i as f64 * 100.0 + 20.0, path: path.to_string_lossy().into(), thumbnail_path: None, title: String::new(), auto: true, created_at: 0, audio: String::new(), web: 0 }
             })
             .collect();
         let f = frames_for(&clips);

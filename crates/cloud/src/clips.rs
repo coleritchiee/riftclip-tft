@@ -15,6 +15,36 @@ pub struct ClipOptions {
     pub favorites: bool,
     /// Every clip made in this many recent days (0: none).
     pub recent_days: u32,
+    /// Space the web copies may take in all (0: no limit). Clips kept online
+    /// by hand come first, then favorites, then the newest; the rest stay off.
+    pub budget_bytes: i64,
+}
+
+/// A web copy's likely size before it is made: 720p60 at about 4.3 Mbps.
+fn estimate(c: &ClipRow) -> i64 {
+    ((c.end - c.start).max(1.0) * 540_000.0) as i64 + 60_000
+}
+
+/// The clips that fit in the budget, in priority order (kept online by
+/// hand, favorites, newest), and how many were left out for space.
+pub fn fit_budget<'a>(mut wanted: Vec<&'a ClipRow>, sizes: &dyn Fn(&ClipRow) -> i64, budget: i64) -> (Vec<&'a ClipRow>, usize) {
+    if budget <= 0 {
+        return (wanted, 0);
+    }
+    wanted.sort_by_key(|c| (c.web != 1, !c.favorite, std::cmp::Reverse(c.created_at), c.id));
+    let mut used = 0;
+    let mut kept = Vec::new();
+    let mut skipped = 0;
+    for c in wanted {
+        let size = sizes(c);
+        if used + size <= budget {
+            used += size;
+            kept.push(c);
+        } else {
+            skipped += 1;
+        }
+    }
+    (kept, skipped)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -29,10 +59,17 @@ pub struct ClipReport {
     /// Clips online after this pass, and the bytes their web copies take.
     pub online: usize,
     pub online_bytes: i64,
+    /// Clips that qualify but were left off to stay within the space limit.
+    pub over_budget: usize,
 }
 
-fn wanted(c: &ClipRow, opts: ClipOptions, now: i64) -> bool {
-    (opts.favorites && c.favorite) || (opts.recent_days > 0 && now - c.created_at < opts.recent_days as i64 * 86_400)
+/// Whether a clip belongs online: the clip's own choice, else the rules.
+pub fn wanted(c: &ClipRow, opts: ClipOptions, now: i64) -> bool {
+    match c.web {
+        1 => true,
+        -1 => false,
+        _ => (opts.favorites && c.favorite) || (opts.recent_days > 0 && now - c.created_at < opts.recent_days as i64 * 86_400),
+    }
 }
 
 /// The source file changed (re-cut, replaced): its path, size and change time.
@@ -76,6 +113,9 @@ pub fn sync_clips(
     let mut report = ClipReport::default();
 
     let wanted: Vec<&ClipRow> = clips.iter().filter(|c| wanted(c, opts, now) && Path::new(&c.path).is_file()).collect();
+    let size = |c: &ClipRow| online.get(&c.id).map_or_else(|| estimate(c), |x| if x.2 > 0 { x.2 } else { estimate(c) });
+    let (wanted, over_budget) = fit_budget(wanted, &size, opts.budget_bytes);
+    report.over_budget = over_budget;
     let keep: HashSet<i64> = wanted.iter().map(|c| c.id).collect();
     let mut gone: Vec<i64> = online.keys().filter(|id| !keep.contains(id)).copied().collect();
     gone.sort_unstable();
@@ -175,19 +215,34 @@ mod tests {
     use super::*;
 
     fn clip(id: i64, favorite: bool, created_at: i64) -> ClipRow {
-        ClipRow { id, favorite, match_id: Some(1), start: 0.0, end: 10.0, path: String::new(), thumbnail_path: None, title: "x".into(), auto: true, created_at }
+        ClipRow { id, favorite, match_id: Some(1), start: 0.0, end: 10.0, path: String::new(), thumbnail_path: None, title: "x".into(), auto: true, created_at, audio: String::new(), web: 0 }
     }
 
     #[test]
     fn which_clips_go_online() {
         let now = 10 * 86_400;
-        let both = ClipOptions { favorites: true, recent_days: 7 };
+        let both = ClipOptions { favorites: true, recent_days: 7, budget_bytes: 0 };
         assert!(wanted(&clip(1, true, 0), both, now), "an old favorite");
         assert!(wanted(&clip(2, false, now - 86_400), both, now), "a recent clip");
         assert!(!wanted(&clip(3, false, now - 8 * 86_400), both, now), "an old, ordinary clip");
-        let favs = ClipOptions { favorites: true, recent_days: 0 };
+        let favs = ClipOptions { favorites: true, recent_days: 0, budget_bytes: 0 };
         assert!(!wanted(&clip(2, false, now - 86_400), favs, now));
-        let none = ClipOptions { favorites: false, recent_days: 0 };
+        let none = ClipOptions { favorites: false, recent_days: 0, budget_bytes: 0 };
         assert!(!wanted(&clip(1, true, 0), none, now));
+    }
+
+    #[test]
+    fn the_space_limit_keeps_the_most_wanted() {
+        let mut pinned = clip(1, false, 100);
+        pinned.web = 1;
+        let fav = clip(2, true, 200);
+        let newest = clip(3, false, 900);
+        let older = clip(4, false, 500);
+        let size = |_: &ClipRow| 10;
+        let (kept, over) = fit_budget(vec![&older, &newest, &fav, &pinned], &size, 30);
+        assert_eq!(kept.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1, 2, 3], "pinned, favorite, newest");
+        assert_eq!(over, 1);
+        let (kept, over) = fit_budget(vec![&older, &newest], &size, 0);
+        assert_eq!((kept.len(), over), (2, 0), "no limit");
     }
 }

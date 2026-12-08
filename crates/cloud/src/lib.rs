@@ -10,7 +10,7 @@ mod clips;
 mod sync;
 
 pub use api::{Client, Config, Error, Session};
-pub use clips::{sync_clips, ClipOptions, ClipReport};
+pub use clips::{sync_clips, wanted as clip_wanted, ClipOptions, ClipReport};
 pub use sync::{payload, sync, Report};
 
 use library::Library;
@@ -32,4 +32,36 @@ pub fn save_session(lib: &Library, session: &Session) -> Result<(), Error> {
 pub fn sign_out(lib: &Library) -> Result<(), Error> {
     lib.set_value(SESSION_KEY, None).map_err(|e| Error::Other(e.to_string()))?;
     lib.clear_cloud_synced().map_err(|e| Error::Other(e.to_string()))
+}
+
+/// What [`wipe`] removed.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct WipeReport {
+    pub matches: usize,
+    pub clips: usize,
+}
+
+/// Remove everything this PC put online: every match (with its details) and
+/// every clip with its files. Nothing on this PC changes; the caller should
+/// turn automatic uploads off, or the next upload puts it all back.
+pub fn wipe(lib: &Library, client: &Client, session: &mut Session, now: i64) -> Result<WipeReport, Error> {
+    let e = |e: library::Error| Error::Other(e.to_string());
+    if session.expiring(now) {
+        *session = client.refresh(session)?;
+        save_session(lib, session)?;
+    }
+    let mut matches: Vec<i64> = lib.cloud_synced().map_err(e)?.into_keys().collect();
+    matches.sort_unstable();
+    let mut clips: Vec<i64> = lib.cloud_clips().map_err(e)?.into_keys().collect();
+    clips.sort_unstable();
+    for chunk in clips.chunks(100) {
+        let paths: Vec<String> = chunk.iter().flat_map(|id| [format!("{}/{id}.mp4", session.user_id), format!("{}/{id}.jpg", session.user_id)]).collect();
+        client.delete_files(session, &paths)?;
+        client.delete_rows(session, "clips", chunk)?;
+    }
+    for chunk in matches.chunks(100) {
+        client.delete_matches(session, chunk)?;
+    }
+    lib.clear_cloud_synced().map_err(e)?;
+    Ok(WipeReport { matches: matches.len(), clips: clips.len() })
 }
