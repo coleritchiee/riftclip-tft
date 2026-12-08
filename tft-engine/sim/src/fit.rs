@@ -96,10 +96,9 @@ impl WinCurve {
 /// `carry`, so carry = stage 3 slope / stage 2 slope (both against the stage
 /// 2 board). Clamped to 0..1.
 pub fn fit_carry(stage2: &[RoundObs], stage3: &[RoundObs]) -> Option<f64> {
-    let (a, b) = (fit_win_curve(stage2)?, fit_win_curve(stage3));
-    // Stage 3 rounds that don't depend on the opening at all give no curve.
-    let s3 = b.map_or(0.0, |c| c.slope);
-    Some((s3 / a.slope).clamp(0.0, 1.0))
+    // Both curves need enough rounds (and both results) to say anything.
+    let (a, b) = (fit_win_curve(stage2)?, fit_win_curve(stage3)?);
+    Some((b.slope / a.slope).clamp(0.0, 1.0))
 }
 
 /// Real placements by early streak (from VOD games with a placement read).
@@ -186,6 +185,8 @@ mod tests {
         let (s2, s3) = (gen(4.0), gen(1.6));
         let c = fit_carry(&s2, &s3).unwrap();
         assert!((c - 0.4).abs() < 0.08, "{c}");
+        // No stage 3 rounds: no answer (not "nothing carries").
+        assert_eq!(fit_carry(&s2, &[]), None);
     }
 
     #[test]
