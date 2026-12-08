@@ -89,6 +89,19 @@ impl WinCurve {
     }
 }
 
+/// How much of the opening's edge is left in stage 3: the stage 2 board's
+/// strength predicts its stage 3 rounds less steeply than its stage 2 ones.
+/// The model's stage 3 win chance with an opening of strength s is
+/// sigmoid(steepness · 2 · (s − 1) · carry), and stage 2's the same without
+/// `carry`, so carry = stage 3 slope / stage 2 slope (both against the stage
+/// 2 board). Clamped to 0..1.
+pub fn fit_carry(stage2: &[RoundObs], stage3: &[RoundObs]) -> Option<f64> {
+    let (a, b) = (fit_win_curve(stage2)?, fit_win_curve(stage3));
+    // Stage 3 rounds that don't depend on the opening at all give no curve.
+    let s3 = b.map_or(0.0, |c| c.slope);
+    Some((s3 / a.slope).clamp(0.0, 1.0))
+}
+
 /// Real placements by early streak (from VOD games with a placement read).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StreakPlacements {
@@ -156,6 +169,23 @@ mod tests {
         let rounds = vec![(2, 1, false), (2, 2, false), (2, 3, false), (2, 5, false), (2, 6, false), (3, 1, false), (3, 2, true)];
         assert_eq!(estimate_hp(&r, &rounds), 100 - 5 * 4 - 9);
         assert_eq!(estimate_hp(&r, &[]), 100);
+    }
+
+    #[test]
+    fn carry_from_two_stages() {
+        // Stage 2: slope 4 around 1.0; stage 3: slope 1.6 (40% carried).
+        let mut rng = Rng::new(9);
+        let mut gen = |slope: f64| -> Vec<RoundObs> {
+            (0..5000)
+                .map(|_| {
+                    let s = 0.4 + rng.below(1200) as f64 / 1000.0;
+                    RoundObs { strength: s, won: rng.chance(1.0 / (1.0 + (-(slope * (s - 1.0))).exp())) }
+                })
+                .collect()
+        };
+        let (s2, s3) = (gen(4.0), gen(1.6));
+        let c = fit_carry(&s2, &s3).unwrap();
+        assert!((c - 0.4).abs() < 0.08, "{c}");
     }
 
     #[test]

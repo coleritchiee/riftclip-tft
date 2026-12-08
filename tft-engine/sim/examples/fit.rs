@@ -15,6 +15,7 @@ fn main() {
 
     let games: Vec<&tft::streamers::VodGame> = store.vods.iter().flat_map(|r| r.games.iter()).collect();
     let mut obs = Vec::new();
+    let mut obs3 = Vec::new();
     for g in &games {
         if g.opener_units.is_empty() {
             continue;
@@ -24,9 +25,12 @@ fn main() {
         p.level = 4;
         p.units = g.opener_units.iter().filter_map(|u| d.pool.index(u)).map(|unit| tft_sim::Owned { unit, stars: 1 }).collect();
         let strength = tft_sim::stage1::board_strength(&p, &d.eval);
-        for &(stage, _, won) in g.rounds.iter().filter(|r| r.0 == 2) {
-            let _ = stage;
-            obs.push(RoundObs { strength, won });
+        for &(stage, _, won) in &g.rounds {
+            match stage {
+                2 => obs.push(RoundObs { strength, won }),
+                3 => obs3.push(RoundObs { strength, won }),
+                _ => {}
+            }
         }
     }
     println!("{} games read, {} stage 2 rounds with a board and a result", games.len(), obs.len());
@@ -37,6 +41,13 @@ fn main() {
             model = c.apply(model);
         }
         None => println!("Not enough stage 2 rounds to fit a win curve yet (need 20+, both wins and losses); using the placeholder."),
+    }
+    match tft_sim::fit::fit_carry(&obs, &obs3) {
+        Some(c) => {
+            println!("Opening edge carried into stage 3: {c:.2} (from {} stage 3 rounds)", obs3.len());
+            model.carry = c;
+        }
+        None => println!("Not enough stage 3 rounds to fit how much of the opening carries yet; using the placeholder ({:.2}).", model.carry),
     }
     let model = model.calibrated(&rules);
 
