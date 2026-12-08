@@ -11,7 +11,7 @@ pub struct GameRecorder;
 
 impl RecorderBackend for GameRecorder {
     fn start(&mut self, output: &Path, settings: &AppSettings) -> Result<Box<dyn ActiveRecording>, String> {
-        let rec = Settings { fps: settings.fps, bitrate_kbps: settings.bitrate_kbps, audio_source: recorder::AudioSource::parse(&settings.audio_source), ..Settings::default() };
+        let rec = Settings { fps: settings.fps, bitrate_kbps: settings.bitrate_kbps, ..Settings::default() };
         Recorder::start(&Target::ProcessName(league::GAME_PROCESS.to_string()), output, &rec)
             .map(|h| Box::new(Active(h)) as Box<dyn ActiveRecording>)
             .map_err(|e| e.to_string())
