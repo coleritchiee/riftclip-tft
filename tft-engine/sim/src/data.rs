@@ -157,6 +157,24 @@ pub fn slam_options(data: &Dataset, set: &SetData, components: &[String], player
     out
 }
 
+/// Scale each slam by how much its item moves placement on the ladder
+/// (`effects`: item → change in average placement, negative better, e.g.
+/// from tactics.tools' item stats or the ladder report). An item a full
+/// placement better than average counts 50% more; one a placement worse, 50%
+/// less. Items without data are left as they are.
+pub fn weigh_slams(slams: &mut [crate::search::Slam], effects: &std::collections::BTreeMap<String, f64>) {
+    for s in slams {
+        if let Some(d) = effects.get(&s.item) {
+            s.strength *= (1.0 - 0.5 * d).clamp(0.5, 1.5);
+        }
+    }
+}
+
+/// Item effects from a ladder report's item rows (tactics.tools'), by item.
+pub fn item_effects(report: &tft::meta::Report) -> std::collections::BTreeMap<String, f64> {
+    report.items.iter().map(|r| (r.key.clone(), r.delta)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +210,12 @@ mod tests {
         assert!(ie.strength > 0.0);
         // Both can be made at once (different components).
         assert!(crate::search::slam_sets(&slams).iter().any(|s| s.len() == 2));
+        // Ladder effects separate items: IE half a placement better gains 25%.
+        let mut weighed = slams.clone();
+        weigh_slams(&mut weighed, &[("IE".to_string(), -0.5)].into_iter().collect());
+        let ie2 = weighed.iter().find(|s| s.item == "IE").unwrap();
+        assert!((ie2.strength - ie.strength * 1.25).abs() < 1e-9);
+        assert_eq!(weighed.iter().find(|s| s.item == "Warmog").unwrap().strength, wm.strength);
     }
 
     #[test]

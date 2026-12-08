@@ -48,7 +48,14 @@ fn main() {
     println!("Board strength at 2-1: {:.2} (typical 1.00)\n", board_strength(&p, &d.eval));
 
     let kit = Kit { hp: 100, components: components.len() as u32, slam_strength: 0.3 };
-    let slams = data::slam_options(&set, &d, &components, &p);
+    let mut slams = data::slam_options(&set, &d, &components, &p);
+    // Item effects from tactics.tools' stats, when Riftclip has them
+    // (TACTICS=path/to/tftflow/tactics.json).
+    if let Some(stats) = std::env::var("TACTICS").ok().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str::<tft::tactics::Stats>(&t).ok()) {
+        let report = tft::tactics::report(&stats, &set);
+        data::weigh_slams(&mut slams, &data::item_effects(&report));
+        println!("Item effects from tactics.tools ({} boards)", stats.boards);
+    }
     let item_name = |api: &str| set.items.get(api).map_or(api.to_string(), |i| i.name.clone());
     let choices = tft_sim::search::decide_with(&rules, &model, &pool, &p, kit, &slams, &d.eval, 600, seed);
     for sl in &slams {

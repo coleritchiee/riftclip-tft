@@ -20,5 +20,5 @@ Status: phase 1 (rules simulator) in progress.
   - `cargo run -p tft-sim --example fit -- dataset.json streamers.json` fits on read VODs (both files from Riftclip's `tftflow` folder) and compares forecasts with real placements.
 - Run the tests: `cargo test -p tft-sim` (22 tests).
 - The VOD reader (crates/tft) now also reads gold, and each stage 2-3 round's result from the streak badge (`VodGame.rounds`, `VodGame.gold`): the training data. See PLAN §4.2 for what the placeholder model shows so far.
-- Known gap: items on the same holder score alike; per-item value (e.g. the ladder's item effects by comp) would separate them.
+- Item slams are weighed by each item's effect on placement from tactics.tools' stats (`data::weigh_slams`; in the CLI, `TACTICS=path/to/tftflow/tactics.json`). Per-comp item effects from your own ladder collection would sharpen this further.
 - Next: run the VOD reader on real Set 19 VODs (on a Windows PC), then `fit`. Still to fit once there's data: how much strength gold buys after 3-2, the carousel value, and the end-of-forecast value (needs HP: reading it is the next reader addition).
