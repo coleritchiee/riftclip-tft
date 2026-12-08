@@ -101,6 +101,52 @@ pub fn fit_carry(stage2: &[RoundObs], stage3: &[RoundObs]) -> Option<f64> {
     Some((b.slope / a.slope).clamp(0.0, 1.0))
 }
 
+/// Gold spent between the first and last gold readings of stages 2 and 3:
+/// what income would have brought (base income, interest on the gold held,
+/// streak gold and win gold, by the round results read) minus the change in
+/// gold seen. None without two readings.
+pub fn gold_spent(rules: &crate::Rules, gold: &[((u8, u8), u32)], rounds: &[(u8, u8, bool)]) -> Option<f64> {
+    let readings: Vec<&((u8, u8), u32)> = gold.iter().filter(|(s, _)| (2..=3).contains(&s.0)).collect();
+    let (first, last) = (readings.first()?, readings.last()?);
+    if first.0 >= last.0 {
+        return None;
+    }
+    // Income over the rounds in between, from the gold held at each reading.
+    let mut income = 0.0;
+    let mut streak = 0i32;
+    for &&(at, g) in readings.iter().take(readings.len() - 1) {
+        let r = rounds.iter().find(|r| (r.0, r.1) > at);
+        if let Some(&(_, _, won)) = r {
+            streak = if won { streak.max(0) + 1 } else { streak.min(0) - 1 };
+            income += (rules.base_income + rules.interest(g) + rules.streak_bonus(streak) + if won { rules.win_gold } else { 0 }) as f64;
+        } else {
+            income += (rules.base_income + rules.interest(g)) as f64;
+        }
+    }
+    Some((first.1 as f64 + income - last.1 as f64).max(0.0))
+}
+
+/// Strength gold buys in stage 3 (`Model::per_gold` for stages 3-4): over
+/// games of (stage 2 board, stage 3 board, gold spent), the strength the
+/// stage 3 board has beyond what the opening would have grown into on its
+/// own (lobby growth with the opening's edge carried), against gold spent,
+/// as a line through zero. Boards are scored at 1★ (stars aren't read), so
+/// this comes out low until they are.
+pub fn fit_per_gold(games: &[(f64, f64, f64)], lobby3: f64, carry: f64) -> Option<f64> {
+    let (mut xy, mut xx) = (0.0, 0.0);
+    let mut n = 0;
+    for &(s2, s3, spent) in games {
+        if spent <= 0.0 {
+            continue;
+        }
+        let natural = lobby3 * (1.0 + (s2 - 1.0) * carry);
+        xy += spent * (s3 - natural);
+        xx += spent * spent;
+        n += 1;
+    }
+    (n >= 20 && xx > 0.0).then(|| (xy / xx).max(0.0))
+}
+
 /// Real placements by early streak (from VOD games with a placement read).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StreakPlacements {
@@ -187,6 +233,29 @@ mod tests {
         assert!((c - 0.4).abs() < 0.08, "{c}");
         // No stage 3 rounds: no answer (not "nothing carries").
         assert_eq!(fit_carry(&s2, &[]), None);
+    }
+
+    #[test]
+    fn gold_spending_and_its_strength() {
+        let r = crate::Rules::set19();
+        // 10 gold at 2-1; won 2-2 (income 5 + 1 interest + 1 win); 3 gold at 2-2:
+        // spent 10 + 7 - 3 = 14.
+        let spent = gold_spent(&r, &[((2, 1), 10), ((2, 2), 3)], &[(2, 2, true)]).unwrap();
+        assert_eq!(spent, 14.0);
+        assert!(gold_spent(&r, &[((2, 1), 10)], &[]).is_none());
+        // Strength bought is 0.03 per gold, on top of lobby growth.
+        let mut rng = Rng::new(2);
+        let games: Vec<(f64, f64, f64)> = (0..200)
+            .map(|_| {
+                let s2 = 0.6 + rng.below(800) as f64 / 1000.0;
+                let spent = 10.0 + rng.below(40) as f64;
+                let s3 = 1.9 * (1.0 + (s2 - 1.0) * 0.5) + 0.03 * spent + (rng.below(100) as f64 - 50.0) / 1000.0;
+                (s2, s3, spent)
+            })
+            .collect();
+        let pg = fit_per_gold(&games, 1.9, 0.5).unwrap();
+        assert!((pg - 0.03).abs() < 0.004, "{pg}");
+        assert!(fit_per_gold(&games[..5], 1.9, 0.5).is_none());
     }
 
     #[test]

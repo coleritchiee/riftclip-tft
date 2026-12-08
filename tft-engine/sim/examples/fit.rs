@@ -49,6 +49,27 @@ fn main() {
         }
         None => println!("Not enough stage 3 rounds to fit how much of the opening carries yet; using the placeholder ({:.2}).", model.carry),
     }
+    // Strength gold buys in stage 3: stage 2 and stage 3 boards, gold spent.
+    let board = |units: &[String]| {
+        let mut p = tft_sim::Player::new(&rules);
+        p.level = 6;
+        p.units = units.iter().filter_map(|u| d.pool.index(u)).map(|unit| tft_sim::Owned { unit, stars: 1 }).collect();
+        tft_sim::stage1::board_strength(&p, &d.eval)
+    };
+    let spend: Vec<(f64, f64, f64)> = games
+        .iter()
+        .filter(|g| !g.opener_units.is_empty() && !g.stage3_units.is_empty())
+        .filter_map(|g| Some((board(&g.opener_units), board(&g.stage3_units), tft_sim::fit::gold_spent(&rules, &g.gold, &g.rounds)?)))
+        .collect();
+    match tft_sim::fit::fit_per_gold(&spend, model.lobby[1], model.carry) {
+        Some(pg) => {
+            println!("Strength per gold in stage 3: {pg:.3} (from {} games; boards at 1★, so this runs low)", spend.len());
+            model.per_gold[1] = pg;
+            model.per_gold[2] = pg * 1.15;
+            model.per_gold[3] = pg * 1.15;
+        }
+        None => println!("Not enough games with stage 2 and 3 boards and gold readings to fit strength per gold yet; using the placeholder ({:.3}).", model.per_gold[1]),
+    }
     let model = model.calibrated(&rules);
 
     let placed: Vec<(Option<&str>, u32)> = games.iter().filter_map(|g| Some((g.streak.as_deref(), g.placement?))).collect();
